@@ -21,6 +21,21 @@ def visitor_id(value):
 def connect():
     con = sqlite3.connect(DB, timeout=30)
     con.execute('CREATE TABLE IF NOT EXISTS reviews (visitor TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0)')
+    con.execute('''
+        CREATE TABLE IF NOT EXISTS coaching_reviews (
+            review_id TEXT PRIMARY KEY,
+            visitor TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            clip_name TEXT NOT NULL,
+            focus TEXT NOT NULL,
+            analysis TEXT NOT NULL,
+            markers_json TEXT NOT NULL
+        )
+    ''')
+    con.execute('''
+        CREATE INDEX IF NOT EXISTS idx_coaching_reviews_visitor_created
+        ON coaching_reviews(visitor, created_at DESC)
+    ''')
     return con
 
 def used(visitor):
@@ -92,7 +107,7 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             content.append({'type':'input_image','image_url':'data:image/jpeg;base64,'+b64,'detail':'low'})
         response=OpenAI(timeout=65).responses.create(model=os.getenv('TAPIN_MODEL','gpt-4.1-mini'),input=[{'role':'user','content':content}],max_output_tokens=1100,store=False)
         raw=response.output_text.strip()
-        raw=re.sub(r'^```(?:json)?\s*|\s*```$','',raw)
+        raw=re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$','',raw)
         try: result=json.loads(raw)
         except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
         if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
