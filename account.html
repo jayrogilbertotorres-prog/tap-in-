@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>TapIn Accounts</title>
+<style>body{background:#10121b;color:#f5f5f8;font:16px system-ui;margin:0}main{max-width:650px;margin:auto;padding:24px}section{background:#1b2030;padding:20px;border-radius:12px;margin:18px 0}input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #67738a;box-sizing:border-box}input{width:100%;background:#10121b;color:white}button{background:#b8f557;color:#10121b;font-weight:bold;margin:12px 0;cursor:pointer}button:disabled{opacity:.5}a{color:#b8f557}li{overflow-wrap:anywhere;margin:10px 0}[hidden]{display:none!important}</style></head>
+<body><main><h1>TapIn</h1><p>Free player accounts. No subscription required.</p><p id="status" role="status" aria-live="polite"></p>
+<section id="signup"><h2>Register or sign in</h2><form id="emailForm"><label for="email">Email address</label><input id="email" type="email" required maxlength="254" autocomplete="email"><button>Send sign-in link</button></form><p>Your email is used for your account and sign-in. It is not publicly displayed.</p></section>
+<section id="verify" hidden><h2>Confirm sign-in</h2><button id="confirm">Sign in to TapIn</button></section>
+<section id="profile" hidden><h2>Your account</h2><p id="identity"></p><a href="/">Open TapIn</a><p><button id="logout">Sign out</button></p></section>
+<section id="owner" hidden><h2>Owner dashboard</h2><p id="total"></p><ul id="members"></ul><button id="previous">Previous</button> <button id="next">Next</button></section></main>
+<script>
+const el=id=>document.getElementById(id);
+const status=message=>{el('status').textContent=message};
+let token=new URLSearchParams(location.hash.slice(1)).get('token');
+history.replaceState(null,'',location.pathname);
+let offset=0;
+async function api(path,body){
+ const options={credentials:'same-origin',cache:'no-store'};
+ if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}
+ const response=await fetch('/api/account/'+path,options);
+ if(!response.ok)throw new Error('Request unsuccessful. Try again.');
+ return response.json();
+}
+async function members(){
+ const data=await api('members?limit=50&offset='+offset);
+ el('total').textContent='Verified members: '+data.total;
+ el('members').replaceChildren();
+ for(const member of data.members){const li=document.createElement('li');li.textContent=member.email+' — joined '+member.created_at;el('members').append(li)}
+ el('previous').disabled=offset===0;
+ el('next').disabled=offset+50>=data.total;
+}
+async function refresh(){
+ el('owner').hidden=true;el('profile').hidden=true;el('signup').hidden=false;
+ try{
+ const a=await api('me');
+ if(!a||!a.email)return;
+ el('signup').hidden=true;el('profile').hidden=false;el('identity').textContent=a.email;
+ if(a.role==='owner'){await members();el('owner').hidden=false}
+ }catch(e){status('Sign in to access your account.')}
+}
+async function run(button,fn){button.disabled=true;try{await fn()}catch(e){status(e.message)}finally{button.disabled=false}}
+el('emailForm').onsubmit=e=>{e.preventDefault();run(e.submitter,async()=>{await api('request',{email:el('email').value});status('If the address can receive mail, a sign-in link will arrive shortly.')})};
+el('confirm').onclick=e=>run(e.currentTarget,async()=>{await api('verify',{token});token=null;el('verify').hidden=true;status('Signed in.');await refresh()});
+el('logout').onclick=e=>run(e.currentTarget,async()=>{await api('logout',{});location.replace('/account')});
+el('previous').onclick=async()=>{offset=Math.max(0,offset-50);try{await members()}catch(e){status(e.message)}};
+el('next').onclick=async()=>{offset+=50;try{await members()}catch(e){status(e.message)}};
+if(token){el('verify').hidden=false}else{refresh()}
+</script></body></html>
