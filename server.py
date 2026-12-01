@@ -128,3 +128,11 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
+
+
+# Account routes are opt-in in staging. No changes to existing review storage.
+if os.getenv("TAPIN_ENABLE_ACCOUNTS") == "1":
+    import accounts
+    from account_routes import router as account_router
+    accounts.initialize()
+    app.include_router(account_router)
