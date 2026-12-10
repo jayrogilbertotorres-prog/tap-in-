@@ -13,6 +13,9 @@ from openai import OpenAI
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv('TAPIN_DATA_DIR', str(BASE / 'data')))
+if os.getenv('TAPIN_REQUIRE_DURABLE_STORAGE') == '1':
+    if not os.getenv('TAPIN_DATA_DIR') or not DATA.is_dir() or not DATA.is_absolute():
+        raise RuntimeError('Configure an existing absolute durable TAPIN_DATA_DIR before startup')
 DATA.mkdir(parents=True, exist_ok=True)
 CLIPS = DATA / 'clips'
 CLIPS.mkdir(exist_ok=True)
@@ -32,6 +35,7 @@ def connect():
     con = sqlite3.connect(DB, timeout=30)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA foreign_keys=ON')
+    con.execute('PRAGMA busy_timeout=30000')
     con.executescript("""
     -- Preserve the legacy anonymous-review schema without assigning records to accounts.
     CREATE TABLE IF NOT EXISTS reviews (visitor TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0);
@@ -97,10 +101,10 @@ def check_attempts(request):
 def password_hash(password, salt):
     return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
-def start_session(response, uid):
+def start_session(response, uid, request):
     token = secrets.token_urlsafe(32)
     with closing(connect()) as db, db:
-        db.execute('DELETE FROM sessions WHERE expires<=?', (time.time(),))
+        db.execute('DELETE FROM sessions WHERE expires<=? OR token=?', (time.time(), hashlib.sha256(request.cookies.get(COOKIE, '').encode()).hexdigest()))
         db.execute('INSERT INTO sessions VALUES (?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), uid, time.time()+SESSION_AGE))
     response.set_cookie(COOKIE, token, httponly=True, secure=os.getenv('TAPIN_COOKIE_SECURE', '1') != '0', samesite='strict', max_age=SESSION_AGE)
 
@@ -116,7 +120,7 @@ def signup(body: Credentials, request: Request, response: Response):
     try:
         with closing(connect()) as db, db: db.execute('INSERT INTO users VALUES (?,?,?,?)', (uid, username, salt, hashed))
     except sqlite3.IntegrityError: raise HTTPException(409, 'That username is already taken.')
-    start_session(response, uid)
+    start_session(response, uid, request)
     return {'username': username}
 
 @app.post('/api/login')
@@ -127,7 +131,7 @@ def login(body: Credentials, request: Request, response: Response):
     salt = user['salt'] if user else '00'*16
     hashed = password_hash(body.password, salt)
     if not user or not hmac.compare_digest(hashed, user['password']): raise HTTPException(401, 'Incorrect username or password.')
-    start_session(response, user['id'])
+    start_session(response, user['id'], request)
     return {'username': user['username']}
 
 @app.post('/api/logout')
@@ -279,7 +283,9 @@ def run_analysis(cid, focus, user, row):
         markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
     result = {'analysis': str(result['analysis'])[:5500], 'markers': markers}
     with closing(connect()) as db, db:
-        db.execute('UPDATE clips SET review=? WHERE id=? AND user_id=?', (json.dumps(result), cid, user['id']))
+        updated = db.execute('UPDATE clips SET review=? WHERE id=? AND user_id=?', (json.dumps(result), cid, user['id']))
+        if updated.rowcount != 1:
+            raise HTTPException(409, 'Clip was removed before the review could be saved.')
     return result
 
 # Community features: no payments or native video transport are handled here.
