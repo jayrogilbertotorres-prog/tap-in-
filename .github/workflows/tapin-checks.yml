@@ -1,0 +1,19 @@
+name: TapIn checks
+on:
+  pull_request:
+  push:
+    branches: [tapin-p0-account-coaching]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q server.py
+      - run: pip install -r requirements.txt httpx
+      - name: Account isolation smoke test
+        run: python -m unittest discover -s tests -v
