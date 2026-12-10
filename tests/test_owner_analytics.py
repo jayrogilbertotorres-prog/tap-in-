@@ -77,3 +77,37 @@ def test_throttling(setup):
     for _ in range(120):
         assert client.post("/api/visit", headers=headers).status_code == 204
     assert client.post("/api/visit", headers=headers).status_code == 429
+
+def test_retention_and_security_headers(setup):
+    build, path = setup
+    client = build()
+    visitor = str(uuid4())
+    assert client.post("/api/visit", headers={"X-TapIn-Visitor": visitor}).status_code == 204
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO visitor_days VALUES ('expired', date('now','-91 days'), 9, datetime('now','-91 days'))")
+        db.execute("INSERT INTO visitor_days VALUES ('retained', date('now','-90 days'), 2, datetime('now','-90 days'))")
+    response = client.get("/admin", auth=("owner", SECRET))
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    data = client.get("/api/admin/stats", auth=("owner", SECRET)).json()
+    assert data["unique_browsers"] == 2
+    assert data["page_loads"] == 3
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM visitor_days WHERE visitor='expired'").fetchone()[0] == 0
+
+def test_empty_stats_and_review_totals(setup):
+    build, path = setup
+    client = build()
+    auth = ("owner", SECRET)
+    data = client.get("/api/admin/stats", auth=auth).json()
+    for key in ("unique_browsers", "page_loads", "today_browsers_utc", "recent_browsers", "completed_reviews", "saved_reviews"):
+        assert data[key] == 0
+    assert data["daily"] == []
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO reviews VALUES ('a', 3), ('b', 2)")
+        db.execute("INSERT INTO coaching_reviews VALUES ('one'), ('two')")
+    data = client.get("/api/admin/stats", auth=auth).json()
+    assert data["completed_reviews"] == 5
+    assert data["saved_reviews"] == 2
+    assert data["registered_users"] is None
