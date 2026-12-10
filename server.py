@@ -71,7 +71,7 @@ async def protect_writes(request: Request, call_next):
 
 def current_user(request: Request):
     token = request.cookies.get(COOKIE, '')
-    with connect() as db:
+    with closing(connect()) as db, db:
         row = db.execute('SELECT users.id, username FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?',
                          (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
     if not row: raise HTTPException(401, 'Sign in to upload clips and view your profile.')
@@ -99,7 +99,7 @@ def password_hash(password, salt):
 
 def start_session(response, uid):
     token = secrets.token_urlsafe(32)
-    with connect() as db:
+    with closing(connect()) as db, db:
         db.execute('DELETE FROM sessions WHERE expires<=?', (time.time(),))
         db.execute('INSERT INTO sessions VALUES (?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), uid, time.time()+SESSION_AGE))
     response.set_cookie(COOKIE, token, httponly=True, secure=os.getenv('TAPIN_COOKIE_SECURE', '1') != '0', samesite='strict', max_age=SESSION_AGE)
@@ -114,7 +114,7 @@ def signup(body: Credentials, request: Request, response: Response):
     hashed = password_hash(body.password, salt)
     uid = secrets.token_hex(16)
     try:
-        with connect() as db: db.execute('INSERT INTO users VALUES (?,?,?,?)', (uid, username, salt, hashed))
+        with closing(connect()) as db, db: db.execute('INSERT INTO users VALUES (?,?,?,?)', (uid, username, salt, hashed))
     except sqlite3.IntegrityError: raise HTTPException(409, 'That username is already taken.')
     start_session(response, uid)
     return {'username': username}
@@ -123,7 +123,7 @@ def signup(body: Credentials, request: Request, response: Response):
 def login(body: Credentials, request: Request, response: Response):
     check_attempts(request)
     if len(body.password) > 128: raise HTTPException(401, 'Incorrect username or password.')
-    with connect() as db: user = db.execute('SELECT * FROM users WHERE username=?', (body.username.strip().lower(),)).fetchone()
+    with closing(connect()) as db, db: user = db.execute('SELECT * FROM users WHERE username=?', (body.username.strip().lower(),)).fetchone()
     salt = user['salt'] if user else '00'*16
     hashed = password_hash(body.password, salt)
     if not user or not hmac.compare_digest(hashed, user['password']): raise HTTPException(401, 'Incorrect username or password.')
@@ -133,7 +133,7 @@ def login(body: Credentials, request: Request, response: Response):
 @app.post('/api/logout')
 def logout(request: Request, response: Response):
     token = request.cookies.get(COOKIE, '')
-    with connect() as db: db.execute('DELETE FROM sessions WHERE token=?', (hashlib.sha256(token.encode()).hexdigest(),))
+    with closing(connect()) as db, db: db.execute('DELETE FROM sessions WHERE token=?', (hashlib.sha256(token.encode()).hexdigest(),))
     response.delete_cookie(COOKIE, httponly=True, secure=os.getenv('TAPIN_COOKIE_SECURE', '1') != '0', samesite='strict')
     return {'ok': True}
 
@@ -145,13 +145,13 @@ def status(): return {'ready': bool(os.getenv('OPENAI_API_KEY'))}
 
 @app.get('/api/profile')
 def profile(user=Depends(current_user)):
-    with connect() as db:
+    with closing(connect()) as db, db:
         rows = db.execute('SELECT id, filename, created, review FROM clips WHERE user_id=? ORDER BY created DESC', (user['id'],)).fetchall()
     return {'username': user['username'], 'account_id': user['id'], 'is_owner': bool(os.getenv('TAPIN_OWNER_USER_ID')) and user['id']==os.getenv('TAPIN_OWNER_USER_ID'), 'clips': [dict(r) | {'review': json.loads(r['review']) if r['review'] else None} for r in rows]}
 
 @app.post('/api/clips')
 async def upload_clip(video: UploadFile=File(...), user=Depends(current_user)):
-    with connect() as db:
+    with closing(connect()) as db, db:
         if db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0] >= MAX_USER_CLIPS:
             await video.close()
             raise HTTPException(429, 'Clip storage limit reached. Delete an old clip first.')
@@ -173,7 +173,7 @@ async def upload_clip(video: UploadFile=File(...), user=Depends(current_user)):
             ok, frame = cap.read()
             if not ok or frame is None: raise HTTPException(422, 'Video cannot be decoded.')
         finally: cap.release()
-        with connect() as db:
+        with closing(connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0] >= MAX_USER_CLIPS:
                 raise HTTPException(429, 'Clip storage limit reached. Delete an old clip first.')
@@ -187,7 +187,7 @@ async def upload_clip(video: UploadFile=File(...), user=Depends(current_user)):
     return {'id': cid}
 
 def owned_clip(cid, user):
-    with connect() as db: row = db.execute('SELECT * FROM clips WHERE id=? AND user_id=?', (cid, user['id'])).fetchone()
+    with closing(connect()) as db, db: row = db.execute('SELECT * FROM clips WHERE id=? AND user_id=?', (cid, user['id'])).fetchone()
     if not row: raise HTTPException(404, 'Clip not found.')
     return row
 
@@ -201,7 +201,7 @@ def clip_video(cid: str, user=Depends(current_user)):
 @app.delete('/api/clips/{cid}')
 def delete_clip(cid: str, user=Depends(current_user)):
     row = owned_clip(cid, user)
-    with connect() as db: db.execute('DELETE FROM clips WHERE id=? AND user_id=?', (cid, user['id']))
+    with closing(connect()) as db, db: db.execute('DELETE FROM clips WHERE id=? AND user_id=?', (cid, user['id']))
     (CLIPS / row['stored']).unlink(missing_ok=True)
     return {'ok': True}
 
@@ -235,7 +235,7 @@ def analyze(cid: str, focus: str=Form('Gameplay decisions'), user=Depends(curren
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503, 'AI service not connected.')
     if not analysis_slots.acquire(blocking=False): raise HTTPException(429, 'Coach is busy. Try again shortly.')
     try:
-        with connect() as db:
+        with closing(connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             cutoff = time.time() - 86400
             db.execute('DELETE FROM analysis_attempts WHERE created < ?', (cutoff,))
@@ -266,7 +266,7 @@ def run_analysis(cid, focus, user, row):
     except Exception:
         raise HTTPException(502, 'AI provider request failed. Please retry later.')
     raw=(response.output_text or '').strip()
-    raw=re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60
+    raw=re.sub(r'^```(?:json)?\s*|\s*```$', '', raw)
     try: result=json.loads(raw)
     except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
     if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
@@ -278,131 +278,7 @@ def run_analysis(cid, focus, user, row):
         if not math.isfinite(sec) or not any(abs(sec-t)<=0.11 for t,_ in frames): continue
         markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
     result = {'analysis': str(result['analysis'])[:5500], 'markers': markers}
-    with connect() as db:
-        db.execute('UPDATE clips SET review=? WHERE id=? AND user_id=?', (json.dumps(result), cid, user['id']))
-    return result
-
-# Community features: no payments or native video transport are handled here.
-def owner(user):
-    configured = os.getenv('TAPIN_OWNER_USER_ID', '').strip()
-    if not configured or not hmac.compare_digest(user['id'],configured):
-        raise HTTPException(403, 'Owner access required.')
-    return user
-
-def trusted_link(value, allowed):
-    try:
-        p = urlparse(value)
-        return value if p.scheme == 'https' and p.hostname in allowed and not p.username and not p.password and p.port in (None,443) else ''
-    except ValueError:
-        return ''
-
-@app.get('/api/community')
-def community():
-    streams = []
-    try: configured = json.loads(os.getenv('TAPIN_STREAMS_JSON','[]'))
-    except ValueError: configured = []
-    for item in configured[:20] if isinstance(configured,list) else []:
-        if not isinstance(item,dict): continue
-        url = trusted_link(str(item.get('url','')), {'twitch.tv','www.twitch.tv','youtube.com','www.youtube.com','youtu.be','kick.com','www.kick.com'})
-        if url: streams.append({'name':str(item.get('name','Stream'))[:80],'url':url})
-    donation = trusted_link(os.getenv('TAPIN_DONATION_URL',''), {'cash.app','www.paypal.com','paypal.me','buymeacoffee.com','www.buymeacoffee.com','ko-fi.com'})
-    return {'streams':streams,'donation_url':donation,'donation_recipient':os.getenv('TAPIN_DONATION_RECIPIENT','')[:100] if donation else ''}
-
-@app.get('/api/chat')
-def chat():
-    with closing(connect()) as db:
-        rows = db.execute('SELECT id,username,message,created FROM chat_messages WHERE hidden=0 AND created>? ORDER BY id DESC LIMIT 60',(time.time()-86400*7,)).fetchall()
-    return {'messages':[dict(r) for r in reversed(rows)]}
-
-class ChatMessage(BaseModel):
-    message: str
-
-@app.post('/api/chat')
-def send_chat(body: ChatMessage, user=Depends(current_user)):
-    message = body.message.strip()
-    if not 1 <= len(message) <= 180: raise HTTPException(422,'Use 1–180 characters.')
     with closing(connect()) as db, db:
-        db.execute('BEGIN IMMEDIATE')
-        if db.execute('SELECT 1 FROM chat_bans WHERE user_id=?',(user['id'],)).fetchone(): raise HTTPException(403,'Chat access suspended.')
-        if db.execute('SELECT COUNT(*) FROM chat_messages WHERE user_id=? AND created>?',(user['id'],time.time()-10)).fetchone()[0]>=3: raise HTTPException(429,'Slow down.')
-        db.execute('INSERT INTO chat_messages(user_id,username,message,created) VALUES (?,?,?,?)',(user['id'],user['username'],message,time.time()))
-        db.execute('DELETE FROM chat_reports WHERE message_id IN (SELECT id FROM chat_messages WHERE created<?)',(time.time()-86400*7,))
-        db.execute('DELETE FROM chat_messages WHERE created<?',(time.time()-86400*7,))
-    return {'ok':True}
-
-@app.post('/api/chat/{mid}/report')
-def report_chat(mid:int,user=Depends(current_user)):
-    with closing(connect()) as db, db:
-        if not db.execute('SELECT 1 FROM chat_messages WHERE id=? AND hidden=0',(mid,)).fetchone(): raise HTTPException(404,'Message unavailable.')
-        db.execute('INSERT OR IGNORE INTO chat_reports VALUES (?,?)',(mid,user['id']))
-    return {'ok':True}
-
-@app.get('/api/admin/chat')
-def admin_chat(user=Depends(current_user)):
-    owner(user)
-    with closing(connect()) as db:
-        rows=db.execute('SELECT m.id,m.username,m.message,m.hidden,COUNT(r.reporter) AS reports FROM chat_messages m LEFT JOIN chat_reports r ON r.message_id=m.id GROUP BY m.id ORDER BY reports DESC,m.id DESC LIMIT 100').fetchall()
-    return {'messages':[dict(r) for r in rows]}
-
-@app.delete('/api/admin/chat/{mid}')
-def hide_chat(mid:int,user=Depends(current_user)):
-    owner(user)
-    with closing(connect()) as db,db: db.execute('UPDATE chat_messages SET hidden=1 WHERE id=?',(mid,))
-    return {'ok':True}
-
-@app.post('/api/admin/chat/{mid}/ban')
-def ban_chat(mid:int,user=Depends(current_user)):
-    owner(user)
-    with closing(connect()) as db,db:
-        row=db.execute('SELECT user_id FROM chat_messages WHERE id=?',(mid,)).fetchone()
-        if not row: raise HTTPException(404,'Message unavailable.')
-        if row['user_id']==user['id']: raise HTTPException(400,'Cannot ban yourself.')
-        db.execute('INSERT OR IGNORE INTO chat_bans VALUES (?)',(row['user_id'],))
-        db.execute('UPDATE chat_messages SET hidden=1 WHERE user_id=?',(row['user_id'],))
-    return {'ok':True}
-
-@app.post('/api/admin/chat/unban/{username}')
-def unban_chat(username:str,user=Depends(current_user)):
-    owner(user)
-    with closing(connect()) as db,db:
-        db.execute('DELETE FROM chat_bans WHERE user_id IN (SELECT id FROM users WHERE username=?)',(username.strip().lower(),))
-    return {'ok':True}
-
-@app.post('/api/visit')
-def track_visit(request:Request,response:Response):
-    if request.headers.get('dnt')=='1' or request.headers.get('sec-gpc')=='1': return {'tracked':False}
-    token=request.cookies.get('tapin_visit','')
-    if not re.fullmatch('[a-f0-9]{32}',token):
-        token=secrets.token_hex(16)
-        response.set_cookie('tapin_visit',token,max_age=86400*30,httponly=True,secure=os.getenv('TAPIN_COOKIE_SECURE','1')!='0',samesite='strict')
-    day=time.strftime('%Y-%m-%d',time.gmtime())
-    visitor=hashlib.sha256((day+token).encode()).hexdigest()
-    with closing(connect()) as db,db:
-        db.execute('INSERT INTO visits(day,visitor,views) VALUES (?,?,1) ON CONFLICT(day,visitor) DO UPDATE SET views=views+1',(day,visitor))
-        db.execute("DELETE FROM visits WHERE day < date('now','-30 days')")
-    return {'tracked':True}
-
-@app.get('/api/admin/analytics')
-def analytics(user=Depends(current_user)):
-    owner(user)
-    with closing(connect()) as db:
-        rows=db.execute('SELECT day,COUNT(*) AS estimated_browsers,SUM(views) AS pageviews FROM visits GROUP BY day ORDER BY day DESC LIMIT 30').fetchall()
-        accounts=db.execute('SELECT COUNT(*) FROM users').fetchone()[0]
-        reviews=db.execute('SELECT COUNT(*) FROM clips WHERE review IS NOT NULL').fetchone()[0]
-    return {'days':[dict(r) for r in rows],'accounts':accounts,'saved_reviews':reviews}
-,'',raw)
-    try: result=json.loads(raw)
-    except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
-    if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
-    markers=[]
-    for m in (result.get('markers') if isinstance(result.get('markers'), list) else []):
-        if not isinstance(m,dict): continue
-        try: sec=float(m.get('seconds',0))
-        except (TypeError,ValueError): continue
-        if not math.isfinite(sec) or not any(abs(sec-t)<=0.11 for t,_ in frames): continue
-        markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
-    result = {'analysis': str(result['analysis'])[:5500], 'markers': markers}
-    with connect() as db:
         db.execute('UPDATE clips SET review=? WHERE id=? AND user_id=?', (json.dumps(result), cid, user['id']))
     return result
 
