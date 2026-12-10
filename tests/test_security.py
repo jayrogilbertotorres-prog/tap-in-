@@ -28,6 +28,9 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual(b.get('/api/clips/privateclip/video').status_code, 404)
                 self.assertEqual(b.delete('/api/clips/privateclip', headers=headers).status_code, 404)
                 self.assertEqual(b.get('/api/admin/analytics').status_code, 403)
+                for invalid in ('', 'not-an-account', 'é' * 32):
+                    os.environ['TAPIN_OWNER_USER_ID'] = invalid
+                    self.assertEqual(a.get('/api/admin/analytics').status_code, 403)
                 os.environ['TAPIN_OWNER_USER_ID'] = aid
                 self.assertEqual(a.get('/api/admin/analytics').status_code, 200)
                 self.assertEqual(b.get('/api/admin/analytics').status_code, 403)
