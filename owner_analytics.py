@@ -31,6 +31,8 @@ def install(app, connect, visitor_id, base):
             if key not in buckets and len(buckets) >= 10000:
                 raise HTTPException(429, "Too many requests")
             buckets[key] = (start, count + 1)
+            if count == 0:
+                buckets.move_to_end(key)
 
     def owner(request: Request, credentials: HTTPBasicCredentials = Depends(security)):
         if request.url.scheme != "https":
@@ -55,19 +57,21 @@ def install(app, connect, visitor_id, base):
         visitor = hashlib.sha256(visitor_id(x_tapin_visitor).encode()).hexdigest()
         with closing(connect()) as db, db:
             init(db)
+            db.execute("DELETE FROM visitor_days WHERE day < date('now', '-90 days')")
             db.execute("""INSERT INTO visitor_days(visitor,day,visits,last_seen)
                 VALUES (?,date('now'),1,datetime('now'))
                 ON CONFLICT(visitor,day) DO UPDATE SET visits=visits+1,last_seen=datetime('now')""", (visitor,))
 
     @app.get("/admin", dependencies=[Depends(owner)], response_class=HTMLResponse)
     def dashboard():
-        return HTMLResponse((base / "admin.html").read_text(encoding="utf-8"), headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"})
+        return HTMLResponse((base / "admin.html").read_text(encoding="utf-8"), headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff", "X-Frame-Options":"DENY", "Referrer-Policy":"no-referrer", "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     @app.get("/api/admin/stats", dependencies=[Depends(owner)])
     def stats():
         from fastapi.responses import JSONResponse
         with closing(connect()) as db, db:
             init(db)
+            db.execute("DELETE FROM visitor_days WHERE day < date('now', '-90 days')")
             def scalar(sql):
                 return db.execute(sql).fetchone()[0]
             data = {
