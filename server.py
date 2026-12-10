@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+import stripe
 from openai import OpenAI
 
 BASE = Path(__file__).resolve().parent
@@ -52,6 +53,8 @@ def connect():
     CREATE INDEX IF NOT EXISTS attempts_created ON analysis_attempts(created);
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, password TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS paid_orders (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), seconds INTEGER NOT NULL, price_id TEXT NOT NULL, session_id TEXT UNIQUE, paid INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS free_usage (user_id TEXT PRIMARY KEY REFERENCES users(id), used INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), filename TEXT NOT NULL, stored TEXT NOT NULL, created REAL NOT NULL, review TEXT);
     """)
     return con
@@ -59,7 +62,7 @@ def connect():
 @app.middleware('http')
 async def protect_writes(request: Request, call_next):
     # Custom header cannot be sent by cross-origin HTML forms. No CORS is enabled.
-    if request.method in ('POST', 'DELETE', 'PUT', 'PATCH') and request.headers.get('x-tapin-request') != '1':
+    if request.url.path != '/api/stripe/webhook' and request.method in ('POST', 'DELETE', 'PUT', 'PATCH') and request.headers.get('x-tapin-request') != '1':
         from fastapi.responses import JSONResponse
         return JSONResponse({'detail': 'Invalid request origin'}, status_code=403)
     if request.method == 'POST':
@@ -106,7 +109,7 @@ def start_session(response, uid, request):
     with closing(connect()) as db, db:
         db.execute('DELETE FROM sessions WHERE expires<=? OR token=?', (time.time(), hashlib.sha256(request.cookies.get(COOKIE, '').encode()).hexdigest()))
         db.execute('INSERT INTO sessions VALUES (?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), uid, time.time()+SESSION_AGE))
-    response.set_cookie(COOKIE, token, httponly=True, secure=os.getenv('TAPIN_COOKIE_SECURE', '1') != '0', samesite='strict', max_age=SESSION_AGE)
+    response.set_cookie(COOKIE, token, httponly=True, secure=os.getenv('TAPIN_COOKIE_SECURE', '1') != '0', samesite='lax', max_age=SESSION_AGE)
 
 @app.post('/api/signup')
 def signup(body: Credentials, request: Request, response: Response):
@@ -246,7 +249,35 @@ def analyze(cid: str, focus: str=Form('Gameplay decisions'), user=Depends(curren
             if db.execute('SELECT COUNT(*) FROM analysis_attempts WHERE user_id=?', (user['id'],)).fetchone()[0] >= DAILY_REVIEWS or db.execute('SELECT COUNT(*) FROM analysis_attempts').fetchone()[0] >= GLOBAL_DAILY_REVIEWS:
                 raise HTTPException(429, 'Free coaching daily capacity reached. Try again later.')
             db.execute('INSERT INTO analysis_attempts VALUES (?,?)', (user['id'], time.time()))
-        return run_analysis(cid, focus, user, row)
+        # Reserve exactly one eligible credit before analysis; release on failure.
+        reservation = None
+        if os.getenv('TAPIN_PAYG_ENABLED') == '1':
+            cap=cv2.VideoCapture(str(CLIPS / row['stored']))
+            try:
+                fps=cap.get(cv2.CAP_PROP_FPS); count=cap.get(cv2.CAP_PROP_FRAME_COUNT)
+                if not cap.isOpened() or not math.isfinite(fps) or fps<=0 or not math.isfinite(count) or count<=0:
+                    raise HTTPException(422,'Cannot determine clip duration.')
+                duration=count/fps
+            finally: cap.release()
+            with closing(connect()) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                free=db.execute('SELECT used FROM free_usage WHERE user_id=?',(user['id'],)).fetchone()
+                if (free[0] if free else 0)<2 and duration<=30:
+                    db.execute('INSERT INTO free_usage VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET used=used+1',(user['id'],))
+                    reservation='free'
+                else:
+                    credit=db.execute('SELECT id FROM paid_orders WHERE user_id=? AND paid=1 AND used=0 AND seconds>=? ORDER BY seconds,id LIMIT 1',(user['id'],duration)).fetchone()
+                    if not credit: raise HTTPException(402,'Purchase a review covering this clip duration.')
+                    reservation=credit[0]
+                    db.execute('UPDATE paid_orders SET used=1 WHERE id=?',(reservation,))
+        try:
+            return run_analysis(cid, focus, user, row)
+        except Exception:
+            if reservation:
+                with closing(connect()) as db, db:
+                    if reservation=='free': db.execute('UPDATE free_usage SET used=MAX(0,used-1) WHERE user_id=?',(user['id'],))
+                    else: db.execute('UPDATE paid_orders SET used=0 WHERE id=? AND user_id=?',(reservation,user['id']))
+            raise
     finally: analysis_slots.release()
 
 def run_analysis(cid, focus, user, row):
@@ -396,3 +427,78 @@ def analytics(user=Depends(current_user)):
         accounts=db.execute('SELECT COUNT(*) FROM users').fetchone()[0]
         reviews=db.execute('SELECT COUNT(*) FROM clips WHERE review IS NOT NULL').fetchone()[0]
     return {'days':[dict(r) for r in rows],'accounts':accounts,'saved_reviews':reviews}
+
+# Payment fulfillment is disabled unless the deployment explicitly enables it.
+PAYG = {30: (199, 'TAPIN_STRIPE_PRICE_30'), 45: (299, 'TAPIN_STRIPE_PRICE_45'), 60: (399, 'TAPIN_STRIPE_PRICE_60')}
+
+def payment_config():
+    origin = os.getenv('TAPIN_PUBLIC_ORIGIN','').rstrip('/')
+    if os.getenv('TAPIN_PAYG_ENABLED') != '1' or not os.getenv('STRIPE_SECRET_KEY') or not os.getenv('STRIPE_WEBHOOK_SECRET') or not re.fullmatch(r'https://[A-Za-z0-9.-]+', origin) or not all(os.getenv(env) for _,env in PAYG.values()):
+        raise HTTPException(503, 'Paid checkout is not configured.')
+    return stripe.StripeClient(os.environ['STRIPE_SECRET_KEY']), origin
+
+class Purchase(BaseModel):
+    seconds: int
+
+@app.post('/api/billing/checkout')
+def checkout(body: Purchase, user=Depends(current_user)):
+    client, origin = payment_config()
+    if body.seconds not in PAYG: raise HTTPException(422, 'Choose a valid clip length.')
+    amount, env = PAYG[body.seconds]
+    price_id = os.environ[env]
+    price = client.v1.prices.retrieve(price_id)
+    if not price.active or price.type != 'one_time' or price.currency != 'usd' or price.unit_amount != amount or not price.livemode:
+        raise HTTPException(503, 'Checkout price configuration is invalid.')
+    order = secrets.token_hex(24)
+    with closing(connect()) as db, db:
+        db.execute('INSERT INTO paid_orders(id,user_id,seconds,price_id) VALUES (?,?,?,?)',(order,user['id'],body.seconds,price_id))
+    session = client.v1.checkout.sessions.create({'mode':'payment','line_items':[{'price':price_id,'quantity':1}],'client_reference_id':order,'metadata':{'tapin_order':order},'automatic_tax':{'enabled':True},'success_url':origin+'/?checkout=success&session_id={CHECKOUT_SESSION_ID}','cancel_url':origin+'/?checkout=cancel'})
+    with closing(connect()) as db, db:
+        db.execute('UPDATE paid_orders SET session_id=? WHERE id=? AND (session_id IS NULL OR session_id=?)',(session.id,order,session.id))
+    return {'url':session.url}
+
+def fulfill(session_id, expected_user=None):
+    client,_ = payment_config()
+    session=client.v1.checkout.sessions.retrieve(session_id)
+    order=session.metadata.get('tapin_order','')
+    with closing(connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute('SELECT * FROM paid_orders WHERE id=?',(order,)).fetchone()
+        if not row or (expected_user is not None and row['user_id']!=expected_user):
+            raise HTTPException(404,'Purchase not found.')
+        if row['session_id'] not in (None,session.id) or session.client_reference_id!=order or session.mode!='payment' or not session.livemode or session.currency!='usd' or session.amount_subtotal!=PAYG[row['seconds']][0]:
+            raise HTTPException(409,'Purchase details did not match.')
+        items=client.v1.checkout.sessions.list_line_items(session_id)
+        if items.has_more or len(items.data)!=1 or items.data[0].quantity!=1 or items.data[0].price.id!=row['price_id']:
+            raise HTTPException(409,'Purchase items did not match.')
+        if session.payment_status!='paid': return {'paid':False}
+        db.execute('UPDATE paid_orders SET paid=1,session_id=? WHERE id=?',(session.id,order))
+        return {'paid':True}
+
+class Confirmation(BaseModel):
+    session_id: str
+
+@app.post('/api/billing/confirm')
+def confirm_purchase(body: Confirmation,user=Depends(current_user)):
+    if not re.fullmatch(r'cs_[A-Za-z0-9_]{1,200}',body.session_id): raise HTTPException(422,'Invalid checkout session.')
+    return fulfill(body.session_id,user['id'])
+
+@app.post('/api/stripe/webhook')
+async def stripe_webhook(request:Request):
+    payment_config()
+    try:
+        event=stripe.Webhook.construct_event(await request.body(),request.headers.get('stripe-signature',''),os.environ['STRIPE_WEBHOOK_SECRET'])
+    except (ValueError,stripe.SignatureVerificationError):
+        raise HTTPException(400,'Invalid Stripe signature.')
+    if event.type in ('checkout.session.completed','checkout.session.async_payment_succeeded') and event.data.object.metadata.get('tapin_order'):
+        fulfill(event.data.object.id)
+    return {'received':True}
+
+@app.get('/api/billing')
+def billing(user=Depends(current_user)):
+    with closing(connect()) as db, db:
+        row=db.execute('SELECT used FROM free_usage WHERE user_id=?',(user['id'],)).fetchone()
+        credits=db.execute('SELECT seconds,COUNT(*) AS count FROM paid_orders WHERE user_id=? AND paid=1 AND used=0 GROUP BY seconds',(user['id'],)).fetchall()
+    try: payment_config(); enabled=True
+    except HTTPException: enabled=False
+    return {'enabled':enabled,'free_remaining':max(0,2-(row[0] if row else 0)),'credits':[dict(r) for r in credits]}
