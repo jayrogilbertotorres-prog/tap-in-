@@ -20,6 +20,8 @@ DATA.mkdir(parents=True, exist_ok=True)
 CLIPS = DATA / 'clips'
 CLIPS.mkdir(exist_ok=True)
 DB = Path(os.getenv('TAPIN_DB', str(DATA / 'profiles.sqlite3')))
+if os.getenv('TAPIN_REQUIRE_DURABLE_STORAGE') == '1' and not DB.resolve().is_relative_to(DATA.resolve()):
+    raise RuntimeError('TAPIN_DB must be inside TAPIN_DATA_DIR when durable storage is required')
 COOKIE = 'tapin_session'
 SESSION_AGE = 30 * 24 * 3600
 MAX_BYTES = 250 * 1024 * 1024
@@ -291,7 +293,7 @@ def run_analysis(cid, focus, user, row):
 # Community features: no payments or native video transport are handled here.
 def owner(user):
     configured = os.getenv('TAPIN_OWNER_USER_ID', '').strip()
-    if not configured or not hmac.compare_digest(user['id'],configured):
+    if not re.fullmatch(r'[a-f0-9]{32}', configured) or not hmac.compare_digest(user['id'], configured):
         raise HTTPException(403, 'Owner access required.')
     return user
 
