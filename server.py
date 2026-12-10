@@ -33,6 +33,13 @@ def connect():
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA foreign_keys=ON')
     con.executescript("""
+    -- Preserve the legacy anonymous-review schema without assigning records to accounts.
+    CREATE TABLE IF NOT EXISTS reviews (visitor TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS coaching_reviews (
+        review_id TEXT PRIMARY KEY, visitor TEXT NOT NULL, created_at TEXT NOT NULL,
+        clip_name TEXT NOT NULL, focus TEXT NOT NULL, analysis TEXT NOT NULL, markers_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_coaching_reviews_visitor_created ON coaching_reviews(visitor, created_at DESC);
     CREATE TABLE IF NOT EXISTS visits (day TEXT NOT NULL, visitor TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(day,visitor));
     CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, username TEXT NOT NULL, message TEXT NOT NULL, created REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS chat_bans (user_id TEXT PRIMARY KEY);
@@ -259,7 +266,131 @@ def run_analysis(cid, focus, user, row):
     except Exception:
         raise HTTPException(502, 'AI provider request failed. Please retry later.')
     raw=(response.output_text or '').strip()
-    raw=re.sub(r'^```(?:json)?\s*|\s*```$','',raw)
+    raw=re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60
+    try: result=json.loads(raw)
+    except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
+    if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
+    markers=[]
+    for m in (result.get('markers') if isinstance(result.get('markers'), list) else []):
+        if not isinstance(m,dict): continue
+        try: sec=float(m.get('seconds',0))
+        except (TypeError,ValueError): continue
+        if not math.isfinite(sec) or not any(abs(sec-t)<=0.11 for t,_ in frames): continue
+        markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
+    result = {'analysis': str(result['analysis'])[:5500], 'markers': markers}
+    with connect() as db:
+        db.execute('UPDATE clips SET review=? WHERE id=? AND user_id=?', (json.dumps(result), cid, user['id']))
+    return result
+
+# Community features: no payments or native video transport are handled here.
+def owner(user):
+    configured = os.getenv('TAPIN_OWNER_USER_ID', '').strip()
+    if not configured or not hmac.compare_digest(user['id'],configured):
+        raise HTTPException(403, 'Owner access required.')
+    return user
+
+def trusted_link(value, allowed):
+    try:
+        p = urlparse(value)
+        return value if p.scheme == 'https' and p.hostname in allowed and not p.username and not p.password and p.port in (None,443) else ''
+    except ValueError:
+        return ''
+
+@app.get('/api/community')
+def community():
+    streams = []
+    try: configured = json.loads(os.getenv('TAPIN_STREAMS_JSON','[]'))
+    except ValueError: configured = []
+    for item in configured[:20] if isinstance(configured,list) else []:
+        if not isinstance(item,dict): continue
+        url = trusted_link(str(item.get('url','')), {'twitch.tv','www.twitch.tv','youtube.com','www.youtube.com','youtu.be','kick.com','www.kick.com'})
+        if url: streams.append({'name':str(item.get('name','Stream'))[:80],'url':url})
+    donation = trusted_link(os.getenv('TAPIN_DONATION_URL',''), {'cash.app','www.paypal.com','paypal.me','buymeacoffee.com','www.buymeacoffee.com','ko-fi.com'})
+    return {'streams':streams,'donation_url':donation,'donation_recipient':os.getenv('TAPIN_DONATION_RECIPIENT','')[:100] if donation else ''}
+
+@app.get('/api/chat')
+def chat():
+    with closing(connect()) as db:
+        rows = db.execute('SELECT id,username,message,created FROM chat_messages WHERE hidden=0 AND created>? ORDER BY id DESC LIMIT 60',(time.time()-86400*7,)).fetchall()
+    return {'messages':[dict(r) for r in reversed(rows)]}
+
+class ChatMessage(BaseModel):
+    message: str
+
+@app.post('/api/chat')
+def send_chat(body: ChatMessage, user=Depends(current_user)):
+    message = body.message.strip()
+    if not 1 <= len(message) <= 180: raise HTTPException(422,'Use 1–180 characters.')
+    with closing(connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT 1 FROM chat_bans WHERE user_id=?',(user['id'],)).fetchone(): raise HTTPException(403,'Chat access suspended.')
+        if db.execute('SELECT COUNT(*) FROM chat_messages WHERE user_id=? AND created>?',(user['id'],time.time()-10)).fetchone()[0]>=3: raise HTTPException(429,'Slow down.')
+        db.execute('INSERT INTO chat_messages(user_id,username,message,created) VALUES (?,?,?,?)',(user['id'],user['username'],message,time.time()))
+        db.execute('DELETE FROM chat_reports WHERE message_id IN (SELECT id FROM chat_messages WHERE created<?)',(time.time()-86400*7,))
+        db.execute('DELETE FROM chat_messages WHERE created<?',(time.time()-86400*7,))
+    return {'ok':True}
+
+@app.post('/api/chat/{mid}/report')
+def report_chat(mid:int,user=Depends(current_user)):
+    with closing(connect()) as db, db:
+        if not db.execute('SELECT 1 FROM chat_messages WHERE id=? AND hidden=0',(mid,)).fetchone(): raise HTTPException(404,'Message unavailable.')
+        db.execute('INSERT OR IGNORE INTO chat_reports VALUES (?,?)',(mid,user['id']))
+    return {'ok':True}
+
+@app.get('/api/admin/chat')
+def admin_chat(user=Depends(current_user)):
+    owner(user)
+    with closing(connect()) as db:
+        rows=db.execute('SELECT m.id,m.username,m.message,m.hidden,COUNT(r.reporter) AS reports FROM chat_messages m LEFT JOIN chat_reports r ON r.message_id=m.id GROUP BY m.id ORDER BY reports DESC,m.id DESC LIMIT 100').fetchall()
+    return {'messages':[dict(r) for r in rows]}
+
+@app.delete('/api/admin/chat/{mid}')
+def hide_chat(mid:int,user=Depends(current_user)):
+    owner(user)
+    with closing(connect()) as db,db: db.execute('UPDATE chat_messages SET hidden=1 WHERE id=?',(mid,))
+    return {'ok':True}
+
+@app.post('/api/admin/chat/{mid}/ban')
+def ban_chat(mid:int,user=Depends(current_user)):
+    owner(user)
+    with closing(connect()) as db,db:
+        row=db.execute('SELECT user_id FROM chat_messages WHERE id=?',(mid,)).fetchone()
+        if not row: raise HTTPException(404,'Message unavailable.')
+        if row['user_id']==user['id']: raise HTTPException(400,'Cannot ban yourself.')
+        db.execute('INSERT OR IGNORE INTO chat_bans VALUES (?)',(row['user_id'],))
+        db.execute('UPDATE chat_messages SET hidden=1 WHERE user_id=?',(row['user_id'],))
+    return {'ok':True}
+
+@app.post('/api/admin/chat/unban/{username}')
+def unban_chat(username:str,user=Depends(current_user)):
+    owner(user)
+    with closing(connect()) as db,db:
+        db.execute('DELETE FROM chat_bans WHERE user_id IN (SELECT id FROM users WHERE username=?)',(username.strip().lower(),))
+    return {'ok':True}
+
+@app.post('/api/visit')
+def track_visit(request:Request,response:Response):
+    if request.headers.get('dnt')=='1' or request.headers.get('sec-gpc')=='1': return {'tracked':False}
+    token=request.cookies.get('tapin_visit','')
+    if not re.fullmatch('[a-f0-9]{32}',token):
+        token=secrets.token_hex(16)
+        response.set_cookie('tapin_visit',token,max_age=86400*30,httponly=True,secure=os.getenv('TAPIN_COOKIE_SECURE','1')!='0',samesite='strict')
+    day=time.strftime('%Y-%m-%d',time.gmtime())
+    visitor=hashlib.sha256((day+token).encode()).hexdigest()
+    with closing(connect()) as db,db:
+        db.execute('INSERT INTO visits(day,visitor,views) VALUES (?,?,1) ON CONFLICT(day,visitor) DO UPDATE SET views=views+1',(day,visitor))
+        db.execute("DELETE FROM visits WHERE day < date('now','-30 days')")
+    return {'tracked':True}
+
+@app.get('/api/admin/analytics')
+def analytics(user=Depends(current_user)):
+    owner(user)
+    with closing(connect()) as db:
+        rows=db.execute('SELECT day,COUNT(*) AS estimated_browsers,SUM(views) AS pageviews FROM visits GROUP BY day ORDER BY day DESC LIMIT 30').fetchall()
+        accounts=db.execute('SELECT COUNT(*) FROM users').fetchone()[0]
+        reviews=db.execute('SELECT COUNT(*) FROM clips WHERE review IS NOT NULL').fetchone()[0]
+    return {'days':[dict(r) for r in rows],'accounts':accounts,'saved_reviews':reviews}
+,'',raw)
     try: result=json.loads(raw)
     except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
     if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
