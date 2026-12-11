@@ -1,5 +1,5 @@
 """TapIn five-review gameplay coaching prototype. Run behind HTTPS in production."""
-import base64, json, os, re, sqlite3, tempfile, threading
+import base64, json, os, re, sqlite3, tempfile, threading, math
 from pathlib import Path
 from uuid import UUID
 import cv2
@@ -109,14 +109,14 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
         raw=response.output_text.strip()
         raw=re.sub(r'^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$','',raw)
         try: result=json.loads(raw)
-        except json.JSONDecodeError: result={'analysis':raw,'markers':[]}
-        if not isinstance(result,dict) or not result.get('analysis'): raise HTTPException(502,'AI returned an empty review. Please retry.')
+        except json.JSONDecodeError: raise HTTPException(502, 'AI returned invalid feedback. Please retry.')
+        if not isinstance(result,dict) or not isinstance(result.get('analysis'),str) or not result['analysis'].strip() or not isinstance(result.get('markers'),list): raise HTTPException(502,'AI returned an empty review. Please retry.')
         markers=[]
         for m in result.get('markers',[]):
             if not isinstance(m,dict): continue
-            try: sec=float(m.get('seconds',0))
+            try: sec=float(m.get('seconds'))
             except (TypeError,ValueError): continue
-            if sec<0 or sec>120: continue
+            if not math.isfinite(sec) or not any(abs(sec-t)<=0.05 for t,_ in frames): continue
             markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
         with lock:
             with connect() as db:
