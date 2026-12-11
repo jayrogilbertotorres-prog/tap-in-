@@ -29,6 +29,13 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual(b.delete('/api/clips/privateclip', headers=headers).status_code, 404)
                 self.assertEqual(b.get('/api/admin/analytics').status_code, 403)
                 os.environ['TAPIN_OWNER_USER_ID'] = aid
+                self.assertTrue(server.is_owner_user({'id': aid}))
+                self.assertFalse(server.personal_clip_limit_reached({'id': aid}, server.MAX_USER_CLIPS))
+                self.assertTrue(server.personal_clip_limit_reached({'id': bid}, server.MAX_USER_CLIPS))
+                billing = a.get('/api/billing').json()
+                self.assertTrue(billing['is_owner'])
+                self.assertIsNone(billing['free_remaining'])
+                self.assertEqual(billing['credits'], [])
                 self.assertEqual(a.get('/api/admin/analytics').status_code, 200)
                 self.assertEqual(b.get('/api/admin/analytics').status_code, 403)
                 self.assertEqual(a.post('/api/logout').status_code, 403)
