@@ -76,6 +76,13 @@ async def protect_writes(request: Request, call_next):
     if request.url.path.startswith('/api/'): response.headers['Cache-Control'] = 'no-store'
     return response
 
+def is_owner_user(user):
+    configured = os.getenv('TAPIN_OWNER_USER_ID', '').strip()
+    return bool(re.fullmatch(r'[a-f0-9]{32}', configured)) and hmac.compare_digest(user['id'], configured)
+
+def personal_clip_limit_reached(user, count):
+    return not is_owner_user(user) and count >= MAX_USER_CLIPS
+
 def current_user(request: Request):
     token = request.cookies.get(COOKIE, '')
     with closing(connect()) as db, db:
@@ -154,12 +161,12 @@ def status(): return {'ready': bool(os.getenv('OPENAI_API_KEY'))}
 def profile(user=Depends(current_user)):
     with closing(connect()) as db, db:
         rows = db.execute('SELECT id, filename, created, review FROM clips WHERE user_id=? ORDER BY created DESC', (user['id'],)).fetchall()
-    return {'username': user['username'], 'account_id': user['id'], 'is_owner': bool(os.getenv('TAPIN_OWNER_USER_ID')) and user['id']==os.getenv('TAPIN_OWNER_USER_ID'), 'clips': [dict(r) | {'review': json.loads(r['review']) if r['review'] else None} for r in rows]}
+    return {'username': user['username'], 'account_id': user['id'], 'is_owner': is_owner_user(user), 'clips': [dict(r) | {'review': json.loads(r['review']) if r['review'] else None} for r in rows]}
 
 @app.post('/api/clips')
 async def upload_clip(video: UploadFile=File(...), user=Depends(current_user)):
     with closing(connect()) as db, db:
-        if db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0] >= MAX_USER_CLIPS:
+        if personal_clip_limit_reached(user, db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0]):
             await video.close()
             raise HTTPException(429, 'Clip storage limit reached. Delete an old clip first.')
     suffix = Path(video.filename or '').suffix.lower()
@@ -182,7 +189,7 @@ async def upload_clip(video: UploadFile=File(...), user=Depends(current_user)):
         finally: cap.release()
         with closing(connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0] >= MAX_USER_CLIPS:
+            if personal_clip_limit_reached(user, db.execute('SELECT COUNT(*) FROM clips WHERE user_id=?', (user['id'],)).fetchone()[0]):
                 raise HTTPException(429, 'Clip storage limit reached. Delete an old clip first.')
             if db.execute('SELECT COUNT(*) FROM clips').fetchone()[0] >= MAX_TOTAL_CLIPS:
                 raise HTTPException(429, 'Server clip storage capacity reached.')
@@ -246,12 +253,12 @@ def analyze(cid: str, focus: str=Form('Gameplay decisions'), user=Depends(curren
             db.execute('BEGIN IMMEDIATE')
             cutoff = time.time() - 86400
             db.execute('DELETE FROM analysis_attempts WHERE created < ?', (cutoff,))
-            if db.execute('SELECT COUNT(*) FROM analysis_attempts WHERE user_id=?', (user['id'],)).fetchone()[0] >= DAILY_REVIEWS or db.execute('SELECT COUNT(*) FROM analysis_attempts').fetchone()[0] >= GLOBAL_DAILY_REVIEWS:
+            if (not is_owner_user(user) and db.execute('SELECT COUNT(*) FROM analysis_attempts WHERE user_id=?', (user['id'],)).fetchone()[0] >= DAILY_REVIEWS) or db.execute('SELECT COUNT(*) FROM analysis_attempts').fetchone()[0] >= GLOBAL_DAILY_REVIEWS:
                 raise HTTPException(429, 'Free coaching daily capacity reached. Try again later.')
             db.execute('INSERT INTO analysis_attempts VALUES (?,?)', (user['id'], time.time()))
         # Reserve exactly one eligible credit before analysis; release on failure.
         reservation = None
-        if os.getenv('TAPIN_PAYG_ENABLED') == '1':
+        if os.getenv('TAPIN_PAYG_ENABLED') == '1' and not is_owner_user(user):
             cap=cv2.VideoCapture(str(CLIPS / row['stored']))
             try:
                 fps=cap.get(cv2.CAP_PROP_FPS); count=cap.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -321,8 +328,7 @@ def run_analysis(cid, focus, user, row):
 
 # Community features: no payments or native video transport are handled here.
 def owner(user):
-    configured = os.getenv('TAPIN_OWNER_USER_ID', '').strip()
-    if not configured or not hmac.compare_digest(user['id'],configured):
+    if not is_owner_user(user):
         raise HTTPException(403, 'Owner access required.')
     return user
 
@@ -501,4 +507,4 @@ def billing(user=Depends(current_user)):
         credits=db.execute('SELECT seconds,COUNT(*) AS count FROM paid_orders WHERE user_id=? AND paid=1 AND used=0 GROUP BY seconds',(user['id'],)).fetchall()
     try: payment_config(); enabled=True
     except HTTPException: enabled=False
-    return {'enabled':enabled,'free_remaining':max(0,2-(row[0] if row else 0)),'credits':[dict(r) for r in credits]}
+    return {'enabled':enabled,'is_owner':is_owner_user(user),'free_remaining':None if is_owner_user(user) else max(0,2-(row[0] if row else 0)),'credits':[] if is_owner_user(user) else [dict(r) for r in credits]}
