@@ -128,3 +128,6 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
+
+from owner_analytics import install
+install(app, connect, visitor_id, BASE)
