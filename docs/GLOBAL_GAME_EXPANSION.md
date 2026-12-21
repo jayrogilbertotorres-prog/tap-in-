@@ -11,6 +11,12 @@ Turn TapIn into one global player and community platform with game-specific coac
 - A directory entry is not a promise that gameplay analysis for that title is implemented, accurate, or enabled.
 - Existing upload, review, account, saved-clip, and payment paths must remain unchanged during catalog expansion.
 
+## Navigation and section layout
+
+- `hub/index.html` is the compact Explore directory, grouped into Play & Improve, Connect & Compete, and Create & Broadcast.
+- The hub links to the existing game directory and the current player workspace. Community and creator areas are visibly labeled planned rather than presented as live services.
+- The home screen links to both Explore and the game directory. This is an additive navigation change; it does not replace existing coaching, upload, saved-review, or payment flows.
+
 ## Product architecture
 
 1. **One player identity** — one account, profile, saved-review library, preferences, and community identity across games.
