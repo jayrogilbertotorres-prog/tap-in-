@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1020"><title>TapIn | Explore</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#1c2440;--muted:#a4b0ce;--accent:#a98bff;--line:#303b59}
+*{box-sizing:border-box}body{margin:0;background:#070b16;color:#f5f7ff;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:760px;min-height:100dvh;margin:auto;padding:20px 16px 100px;background:var(--bg)}
+header,.topline{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-size:22px;font-weight:900}.brand span{color:var(--accent)}a{color:inherit;text-decoration:none}
+.back,.chip{border-radius:20px;background:#263451;padding:8px 11px;font-size:12px;color:#dbe2f5}
+.hero{margin:22px 0 18px;padding:22px 18px;border-radius:17px;background:radial-gradient(circle at 80% 10%,#51417f,#182a4d 55%,#121a30)}
+h1{font-size:27px;margin:0 0 7px}.muted{color:var(--muted);line-height:1.5}
+h2{font-size:18px;margin:22px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.card{display:flex;flex-direction:column;min-height:150px;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.icon{font-size:27px;margin-bottom:12px}.card strong{font-size:15px}.card p{font-size:12px;color:var(--muted);line-height:1.45;margin:6px 0 12px}
+.link{margin-top:auto;color:#c4adff;font-size:12px;font-weight:700}
+.status{font-size:10px;color:#9de6b8;margin-top:8px}
+.primary{display:block;text-align:center;margin-top:15px;background:#7645e6;border-radius:10px;padding:13px;font-weight:700}
+nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);max-width:760px;width:100%;display:flex;justify-content:space-around;background:#10182e;border-top:1px solid var(--line);padding:11px 5px max(10px,env(safe-area-inset-bottom))}
+nav a{font-size:11px;color:#aebbd5;text-align:center;min-width:60px}nav span{display:block;font-size:20px;margin-bottom:3px}
+@media(max-width:420px){.grid{grid-template-columns:1fr 1fr}.card{min-height:164px;padding:12px}}
+</style>
+</head>
+<body><main>
+<header><div class="brand">TAP <span>IN</span></div><a class="back" href="../index.html">← Home</a></header>
+<section class="hero"><h1>One hub. Every game. Every player.</h1><div class="muted">Choose a section and jump straight into the part of TapIn you want. Your player experience is designed to work across PC, console, and mobile.</div></section>
+<h2>Play & improve</h2><div class="grid">
+<a class="card" href="../games/index.html"><div class="icon">🎮</div><strong>Game Library</strong><p>Browse games by title, genre, and platform. Choose the game you play.</p><div class="link">Explore games →</div></a>
+<a class="card" href="../index.html"><div class="icon">🧠</div><strong>AI Coaching</strong><p>Review gameplay, learn from key moments, and build better decisions.</p><div class="link">Open player workspace →</div></a>
+<a class="card" href="../index.html"><div class="icon">📁</div><strong>My Clips & Reviews</strong><p>Your saved gameplay, review history, and player progress belong together.</p><div class="link">Open player workspace →</div></a>
+</div>
+<h2>Connect & compete</h2><div class="grid">
+<a class="card" href="../index.html"><div class="icon">🌐</div><strong>Community</strong><p>Player profiles, friends, teams, shared clips, and global leaderboards.</p><div class="link">Community area · planned</div><div class="status">PLANNED SECTION</div></a>
+<a class="card" href="../index.html"><div class="icon">🏆</div><strong>Challenges & Events</strong><p>Quests, tournaments, bounties, and competitions across supported games.</p><div class="link">Open TapIn →</div></a>
+</div>
+<h2>Create & broadcast</h2><div class="grid">
+<a class="card" href="../index.html"><div class="icon">📡</div><strong>Streaming & Creators</strong><p>Creator profiles, stream schedules, live chat, and audience tools.</p><div class="link">Creator area · planned</div><div class="status">PLANNED SECTION</div></a>
+<a class="card" href="../index.html"><div class="icon">🎨</div><strong>Emoji Studio</strong><p>Create a recognizable style and express yourself with custom reactions.</p><div class="link">Open TapIn →</div></a>
+</div>
+<a class="primary" href="../games/index.html">Browse all games</a>
+<p class="muted" style="font-size:11px;margin-top:17px">TapIn sections are being expanded in stages. A section marked planned is a product direction, not a claim that its full service is already live. Existing account, clip, review, and payment systems should remain separate from this navigation update.</p>
+</main>
+<nav><a href="../index.html"><span>⌂</span>Home</a><a href="../games/index.html"><span>🎮</span>Games</a><a href="../index.html"><span>🧠</span>Coach</a><a href="./index.html"><span>☷</span>Explore</a></nav>
+</body></html>
