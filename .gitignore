@@ -1,0 +1,39 @@
+# Python runtime
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Local databases and customer data (never commit production data)
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+uploads/
+user_uploads/
+customer_data/
+backups/
+*.dump
+
+# Runtime artifacts
+*.log
+logs/
+tmp/
+temp/
+.DS_Store
+Thumbs.db
