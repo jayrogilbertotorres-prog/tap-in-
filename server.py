@@ -101,7 +101,7 @@ async def report_tournament_match(tournament_id: str, match_index: int, request:
         event = db.execute('SELECT slots FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
         if not event: raise HTTPException(404, 'Tournament not found.')
         players = [x[0] for x in db.execute('SELECT player_name FROM tournament_players WHERE tournament_id=? ORDER BY joined_at',(tournament_id,)).fetchall()]
-        while len(players) < min(event[0],4): players.append('Open slot')
+        while len(players) < event[0]: players.append('Open slot')
         pair = players[match_index*2:match_index*2+2]
         if winner not in pair or winner == 'Open slot': raise HTTPException(422, 'Winner must be one of the registered players in this match.')
         db.execute('INSERT INTO tournament_results(tournament_id,match_index,winner,updated_at) VALUES(?,?,?,datetime("now")) ON CONFLICT(tournament_id,match_index) DO UPDATE SET winner=excluded.winner,updated_at=excluded.updated_at',(tournament_id,match_index,winner))
