@@ -267,8 +267,8 @@
         "pc",
         "console"
       ],
-      "coaching_status": "starter-validation-game",
-      "enabled": false
+      "coaching_status": "beta-available",
+      "enabled": true
     }
   ]
 }

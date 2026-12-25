@@ -1,6 +1,7 @@
 """TapIn five-review gameplay coaching prototype. Run behind HTTPS in production."""
 import base64, json, os, re, sqlite3, tempfile, threading
 from pathlib import Path
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 import cv2
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -10,7 +11,7 @@ from openai import OpenAI
 BASE = Path(__file__).resolve().parent
 DB = Path(os.getenv('TAPIN_DB', str(BASE / 'reviews.sqlite3')))
 MAX_BYTES = 250 * 1024 * 1024
-LIMIT = 5
+LIMIT = 2
 lock = threading.Lock()
 app = FastAPI(title='TapIn AI Coaching')
 
@@ -118,6 +119,7 @@ def status(x_tapin_visitor: str = Header(...)):
 def frames_from_video(filename):
     capture=cv2.VideoCapture(filename)
     if not capture.isOpened():
+        capture.release()
         raise HTTPException(422, 'Video cannot be decoded. Please upload a supported MP4 or WebM clip.')
     fps=capture.get(cv2.CAP_PROP_FPS) or 30
     count=capture.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -138,11 +140,57 @@ def frames_from_video(filename):
     if not frames: raise HTTPException(422, 'Could not extract frames from this video.')
     return frames
 
+@app.get('/api/reviews')
+def list_coaching_reviews(x_tapin_visitor: str = Header(...)):
+    v = visitor_id(x_tapin_visitor)
+    with connect() as db:
+        rows = db.execute(
+            'SELECT review_id,created_at,clip_name,focus,analysis,markers_json FROM coaching_reviews WHERE visitor=? ORDER BY created_at DESC',
+            (v,)
+        ).fetchall()
+    reviews = []
+    for row in rows:
+        try:
+            markers = json.loads(row[5])
+            if not isinstance(markers, list): markers = []
+        except (TypeError, json.JSONDecodeError):
+            markers = []
+        reviews.append({
+            'review_id': row[0], 'created_at': row[1], 'clip_name': row[2],
+            'focus': row[3], 'analysis': row[4], 'markers': markers
+        })
+    return {'reviews': reviews}
+
 @app.post('/api/analyze')
-async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), x_tapin_visitor: str=Header(...)):
+async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), coach_mode: str=Form('fundamentals'), focus_areas: str=Form(''), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
-    if used(v)>=LIMIT: raise HTTPException(403,'All five free reviews have been used in this browser.')
+    if used(v)>=LIMIT: raise HTTPException(403,'Both free AI coaching clips have been used in this browser.')
+    # Validate the selected game before accepting a potentially large upload.
+    try:
+        catalog = json.loads((BASE / 'games' / 'catalog.json').read_text(encoding='utf-8'))
+        game = next((g for g in catalog.get('games', []) if g.get('id') == game_id), None)
+    except (OSError, json.JSONDecodeError):
+        game = None
+    if not game or not game.get('enabled', False):
+        raise HTTPException(422, 'This game is listed in the TapIn library but AI coaching is not enabled yet. Please choose an available game.')
+    game_name = str(game.get('name', 'Selected game'))[:80]
+    genre = str(game.get('genre', 'video game'))[:50]
+    allowed_modes = {'fundamentals','beginner','competitive','advanced','teamplay','strategy','mechanics','replay','training'}
+    mode = coach_mode if coach_mode in allowed_modes else 'fundamentals'
+    selected_areas = [x.strip()[:80] for x in focus_areas.split(',') if x.strip()][:10]
+    area_text = ', '.join(selected_areas) if selected_areas else 'balanced review across the most relevant game fundamentals'
+    mode_guidance = {
+        'fundamentals': 'Teach core rules, controls, essential mechanics, and sound habits in a clear order.',
+        'beginner': 'Explain concepts simply, avoid jargon, and give one manageable next step at a time.',
+        'competitive': 'Prioritize match impact, consistency, risk/reward, and decisions that improve winning chances.',
+        'advanced': 'Focus on nuanced execution, opponent adaptation, efficient decisions, and high-level trade-offs.',
+        'teamplay': 'Focus on roles, coordination, spacing, support, communication opportunities, and shared objectives.',
+        'strategy': 'Focus on plans, rotations, tempo, positioning, resource use, and objective priorities.',
+        'mechanics': 'Focus on repeatable execution, controls, timing, precision, and practical drills.',
+        'replay': 'Review visible mistakes, missed opportunities, turning points, and better alternatives.',
+        'training': 'Create a short practice plan with measurable drills based only on visible evidence.'
+    }
     # Limit file size while streaming; no raw video persisted after analysis.
     suffix=Path(video.filename or '').suffix.lower()
     if suffix not in ('.mp4','.webm','.mov','.m4v'):
@@ -157,13 +205,20 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
         tmp.close()
         frames=frames_from_video(tmp.name)
         content=[{'type':'input_text','text':(
-          'You are TapIn, an FPS video-game coach. Analyze ONLY the visible frames. '
-          'These are sparse screenshots, so do not invent unseen kills, audio, movements, or events. '
-          'Give 3 to 5 concrete coaching observations and improvement drills. '
-          'Include the sampled timestamps for claims and confidence/limitations. '
+          'You are TapIn, a careful multi-game gameplay coach. The selected game is '
+          +game_name+' (genre: '+genre+'). Coach style: '+mode+'. '+mode_guidance[mode]+' '
+          'Selected fundamentals: '+area_text+'. Analyze ONLY the visible sampled frames. '
+          'Adapt advice to this game and genre: discuss only mechanics that are visibly '
+          'supported by the footage and common to this game type. Do not assume a map, '
+          'mode, character, weapon, objective, patch, score, kill, audio cue, or unseen '
+          'movement unless it is clearly visible. For sports, strategy, sandbox, and '
+          'MOBA games, do not force FPS advice. If the footage does not reveal enough '
+          'to identify a mechanic, say so and give a cautious general observation. '
+          'Give 3 to 5 concrete coaching observations and practical drills. '
+          'Include sampled timestamps for claims and state confidence/limitations. '
           'Provide a JSON object ONLY, with keys analysis (plain text) and markers '
           '(array of {seconds: number, note: string}). Each marker must refer to a '
-          'visible frame. Do not claim exact game outcomes based on sparse frames. '
+          'visible frame. Do not claim exact outcomes based on sparse frames. '
           'Player focus: '+focus[:400]+'; sampled frame times are listed next.'
         )}]
         for t,b64 in frames:
@@ -182,13 +237,20 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             except (TypeError,ValueError): continue
             if sec<0 or sec>120: continue
             markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
+        review_id = str(uuid4())
+        created_at = datetime.now(timezone.utc).isoformat()
+        analysis_text = str(result['analysis'])[:5500]
         with lock:
             with connect() as db:
                 current=db.execute('SELECT count FROM reviews WHERE visitor=?',(v,)).fetchone()
                 n=current[0] if current else 0
-                if n>=LIMIT: raise HTTPException(403,'Five-review limit reached.')
+                if n>=LIMIT: raise HTTPException(403,'Two-clip starter limit reached.')
+                db.execute(
+                    'INSERT INTO coaching_reviews (review_id,visitor,created_at,clip_name,focus,analysis,markers_json) VALUES (?,?,?,?,?,?,?)',
+                    (review_id,v,created_at,(video.filename or 'gameplay clip')[:255],focus[:400],analysis_text,json.dumps(markers))
+                )
                 db.execute('INSERT INTO reviews (visitor,count) VALUES (?,?) ON CONFLICT(visitor) DO UPDATE SET count=excluded.count',(v,n+1))
-        return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1)}
+        return {'review_id':review_id,'created_at':created_at,'analysis':analysis_text,'markers':markers,'remaining':LIMIT-(n+1),'game':game_name}
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
