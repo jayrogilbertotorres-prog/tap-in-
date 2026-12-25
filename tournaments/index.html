@@ -88,7 +88,7 @@ function render(){
 function renderBracket(){
  const e=events.find(x=>x.id===$('bracketEvent').value),root=$('bracket');root.replaceChildren();
  if(!e){const p=document.createElement('p');p.className='muted';p.textContent='Select a tournament to see its bracket.';root.append(p);return}
- const entrants=e.players.slice();while(entrants.length<Math.min(e.slots,4))entrants.push('Open slot');
+ const entrants=e.players.slice();while(entrants.length<e.slots)entrants.push('Open slot');
  for(let i=0;i<Math.min(entrants.length,32);i+=2){
   const pair=[entrants[i],entrants[i+1]||'Bye'],box=document.createElement('div');box.className='match';
   const b=document.createElement('b');b.textContent='Round 1 · Match '+(i/2+1);box.append(b);
