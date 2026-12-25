@@ -1,6 +1,7 @@
 """TapIn five-review gameplay coaching prototype. Run behind HTTPS in production."""
 import base64, json, os, re, sqlite3, tempfile, threading
 from pathlib import Path
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 import cv2
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -237,7 +238,7 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             if sec<0 or sec>120: continue
             markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
         review_id = str(uuid4())
-        created_at = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+        created_at = datetime.now(timezone.utc).isoformat()
         analysis_text = str(result['analysis'])[:5500]
         with lock:
             with connect() as db:
