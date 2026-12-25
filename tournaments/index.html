@@ -35,7 +35,7 @@ nav a{font-size:11px;color:#aebbd5;text-align:center;text-decoration:none;min-wi
  <div class="stat"><b>1v1 · 2v2 · 4v4</b><span class="muted">Supported formats</span></div>
 </div>
 <div class="notice"><strong>TapIn free-play rule:</strong> Tournament creation, player registration, team sign-ups, brackets, and match reporting are free. AI coaching plans and other TapIn services keep their separate pricing. No wagers or buy-ins are part of tournaments.</div>
-<h2>Open tournaments</h2><div id="events"></div>
+<h2>Open tournaments</h2><p id="serviceStatus" class="muted" aria-live="polite">Connecting to tournament server…</p><div id="events"></div>
 <h2>Create a tournament</h2>
 <div class="card"><form id="createForm">
 <label for="eventName">Tournament name</label><input id="eventName" maxlength="60" placeholder="Friday Night Arena" required>
@@ -46,14 +46,23 @@ nav a{font-size:11px;color:#aebbd5;text-align:center;text-decoration:none;min-wi
 <h2>Bracket & match reporting</h2>
 <div class="card"><p class="muted">Choose one of your tournaments to view its sample bracket and record match winners.</p><label for="bracketEvent">Tournament</label><select id="bracketEvent"><option value="">Select a tournament</option></select><div id="bracket" class="bracket"></div></div>
 <p id="feedback" aria-live="polite"></p>
-<p class="notice">This is the first front-end tournament workspace. Tournament records and registrations currently save only in this browser on this device; they are not yet shared between players or backed by a live competition server. Do not treat local results as official match outcomes.</p>
+<p class="notice">Tournament creation, registrations, and match reports are shared through the TapIn server. Results are community-reported and are not independently verified. This service currently uses the app server database; durable storage across server replacement or data resets still needs a persistent database or disk.</p>
 </main>
 <nav><a href="../index.html"><span>⌂</span>Home</a><a href="../games/index.html"><span>🎮</span>Games</a><a href="../hub/index.html"><span>☷</span>Explore</a><a href="./index.html"><span>🏆</span>Tournaments</a></nav>
 <script>
-const KEY='tapinFreeTournamentsV1',$=id=>document.getElementById(id);
-let events=[];try{events=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(events))events=[]}catch{events=[]}
-const save=()=>localStorage.setItem(KEY,JSON.stringify(events));
+const $=id=>document.getElementById(id);
+let events=[];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,options={}) {
+ const response=await fetch('/api/tournaments'+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok) throw new Error(data.detail||'Tournament service is unavailable. Please try again.');
+ return data;
+}
+async function load(){
+ try{const data=await api('');events=data.tournaments||[];render();$('serviceStatus').textContent='Shared tournament server connected.'}
+ catch(err){$('serviceStatus').textContent=err.message;$('events').textContent='Tournament service is temporarily unavailable.'}
+}
 function render(){
  $('events').replaceChildren();
  if(!events.length){const p=document.createElement('p');p.className='muted';p.textContent='No tournaments yet. Create the first free event below.';$('events').append(p)}
@@ -64,28 +73,35 @@ function render(){
   const pill=document.createElement('span');pill.className='pill free';pill.textContent='FREE ENTRY';title.append(h,pill);
   const p=document.createElement('p');p.textContent=e.game+' · '+e.format+' · '+e.date+' · '+e.players.length+'/'+e.slots+' registered';
   const actions=document.createElement('div');actions.className='event-actions';
-  const join=document.createElement('button');join.textContent=e.players.includes('You')?'✓ Registered':'Join free';join.disabled=e.players.includes('You')||e.players.length>=e.slots;join.onclick=()=>{e.players.push('You');save();render();$('feedback').textContent='You joined '+e.name+' for free.'};
+  const join=document.createElement('button');join.textContent='Join free';join.disabled=e.players.length>=e.slots;join.onclick=async()=>{
+   const player=prompt('Enter your player name to register:');if(!player||!player.trim())return;
+   try{await api('/'+e.id+'/join',{method:'POST',body:JSON.stringify({player_name:player.trim()})});await load();$('feedback').textContent='You are registered for '+e.name+'.'}
+   catch(err){$('feedback').textContent=err.message}
+  };
   const view=document.createElement('button');view.className='secondary';view.textContent='View bracket';view.onclick=()=>{$('bracketEvent').value=e.id;renderBracket();$('bracket').scrollIntoView({behavior:'smooth',block:'center'})};
   actions.append(join,view);card.append(title,p,actions);$('events').append(card);
  });
  const select=$('bracketEvent'),old=select.value;select.replaceChildren(new Option('Select a tournament',''));
  events.forEach(e=>select.add(new Option(e.name,e.id)));
- select.value=events.some(e=>e.id===old)?old:'';
- renderBracket();
+ select.value=events.some(e=>e.id===old)?old:'';renderBracket();
 }
 function renderBracket(){
  const e=events.find(x=>x.id===$('bracketEvent').value),root=$('bracket');root.replaceChildren();
  if(!e){const p=document.createElement('p');p.className='muted';p.textContent='Select a tournament to see its bracket.';root.append(p);return}
- const entrants=e.players.slice();while(entrants.length<Math.min(e.slots,4))entrants.push('Open slot');
- const pairs=[];for(let i=0;i<entrants.length;i+=2)pairs.push([entrants[i],entrants[i+1]||'Bye']);
- pairs.forEach((pair,i)=>{
-  const box=document.createElement('div');box.className='match';
-  const b=document.createElement('b');b.textContent='Round 1 · Match '+(i+1);box.append(b);
+ const entrants=e.players.slice();while(entrants.length<e.slots)entrants.push('Open slot');
+ for(let i=0;i<Math.min(entrants.length,32);i+=2){
+  const pair=[entrants[i],entrants[i+1]||'Bye'],box=document.createElement('div');box.className='match';
+  const b=document.createElement('b');b.textContent='Round 1 · Match '+(i/2+1);box.append(b);
   const sel=document.createElement('select');sel.add(new Option('Winner not reported',''));pair.forEach(n=>sel.add(new Option(n,n)));
-  sel.value=e.winners?.[i]||'';sel.disabled=pair.includes('Open slot');sel.onchange=()=>{e.winners=e.winners||{};e.winners[i]=sel.value;save();$('feedback').textContent='Local match result saved.'};box.append(sel);root.append(box);
- });
+  sel.value=e.winners?.[String(i/2)]||'';sel.disabled=pair.includes('Open slot')||pair.includes('Bye');
+  sel.onchange=async()=>{try{await api('/'+e.id+'/matches/'+(i/2),{method:'POST',body:JSON.stringify({winner:sel.value})});$('feedback').textContent='Match result saved to the shared tournament.';await load();$('bracketEvent').value=e.id;renderBracket()}catch(err){$('feedback').textContent=err.message;renderBracket()}};
+  box.append(sel);root.append(box);
+ }
 }
-$('createForm').onsubmit=e=>{e.preventDefault();const name=$('eventName').value.trim(),game=$('game').value.trim(),date=$('date').value;if(!name||!game||!date)return;
- events.unshift({id:crypto.randomUUID(),name,game,format:$('format').value,date,slots:Number($('slots').value),players:[],winners:{}});save();e.target.reset();$('game').value='Halo Infinite';render();$('feedback').textContent='Free tournament created on this device.'};
-$('bracketEvent').onchange=renderBracket;render();
+$('createForm').onsubmit=async ev=>{
+ ev.preventDefault();const payload={name:$('eventName').value.trim(),game:$('game').value.trim(),format:$('format').value,date:$('date').value,slots:Number($('slots').value)};
+ try{await api('',{method:'POST',body:JSON.stringify(payload)});ev.target.reset();$('game').value='Halo Infinite';await load();$('feedback').textContent='Free tournament created and shared with all players.'}
+ catch(err){$('feedback').textContent=err.message}
+};
+$('bracketEvent').onchange=renderBracket;load();
 </script></body></html>

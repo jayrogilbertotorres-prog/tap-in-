@@ -1,9 +1,9 @@
 """TapIn five-review gameplay coaching prototype. Run behind HTTPS in production."""
 import base64, json, os, re, sqlite3, tempfile, threading
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 import cv2
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from openai import OpenAI
 
@@ -32,6 +32,9 @@ def connect():
             markers_json TEXT NOT NULL
         )
     ''')
+    con.execute('''CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, name TEXT NOT NULL, game TEXT NOT NULL, format TEXT NOT NULL, event_date TEXT NOT NULL, slots INTEGER NOT NULL, created_at TEXT NOT NULL)''')
+    con.execute('''CREATE TABLE IF NOT EXISTS tournament_players (id INTEGER PRIMARY KEY AUTOINCREMENT, tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE, player_name TEXT NOT NULL COLLATE NOCASE, joined_at TEXT NOT NULL, UNIQUE(tournament_id, player_name))''')
+    con.execute('''CREATE TABLE IF NOT EXISTS tournament_results (tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE, match_index INTEGER NOT NULL, winner TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(tournament_id, match_index))''')
     con.execute('''
         CREATE INDEX IF NOT EXISTS idx_coaching_reviews_visitor_created
         ON coaching_reviews(visitor, created_at DESC)
@@ -42,6 +45,67 @@ def used(visitor):
     with connect() as db:
         row=db.execute('SELECT count FROM reviews WHERE visitor=?',(visitor,)).fetchone()
     return row[0] if row else 0
+
+
+@app.get('/api/tournaments')
+def list_tournaments():
+    with connect() as db:
+        rows = db.execute('SELECT id,name,game,format,event_date,slots FROM tournaments ORDER BY created_at DESC').fetchall()
+        result = []
+        for row in rows:
+            players = [x[0] for x in db.execute('SELECT player_name FROM tournament_players WHERE tournament_id=? ORDER BY joined_at',(row[0],)).fetchall()]
+            winners = {str(x[0]):x[1] for x in db.execute('SELECT match_index,winner FROM tournament_results WHERE tournament_id=?',(row[0],)).fetchall()}
+            result.append({'id':row[0],'name':row[1],'game':row[2],'format':row[3],'date':row[4],'slots':row[5],'players':players,'winners':winners})
+    return {'tournaments': result}
+
+@app.post('/api/tournaments')
+async def create_tournament(request: Request):
+    try: data = await request.json()
+    except Exception: raise HTTPException(400, 'Invalid tournament details.')
+    name = str(data.get('name','')).strip()[:60]
+    game = str(data.get('game','')).strip()[:40]
+    fmt = str(data.get('format',''))
+    event_date = str(data.get('date',''))
+    slots = data.get('slots')
+    if not name or not game or fmt not in ('1v1','2v2','4v4') or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',event_date) or slots not in (4,8,16,32):
+        raise HTTPException(422, 'Enter a name, game, valid date, supported format, and 4–32 player slots.')
+    tournament_id = str(uuid4())
+    with connect() as db:
+        db.execute('INSERT INTO tournaments(id,name,game,format,event_date,slots,created_at) VALUES(?,?,?,?,?,?,datetime("now"))',
+                   (tournament_id,name,game,fmt,event_date,slots))
+    return {'id':tournament_id,'name':name,'game':game,'format':fmt,'date':event_date,'slots':slots,'players':[],'winners':{}}
+
+@app.post('/api/tournaments/{tournament_id}/join')
+async def join_tournament(tournament_id: str, request: Request):
+    try: data = await request.json()
+    except Exception: raise HTTPException(400, 'Enter a player name.')
+    player = str(data.get('player_name','')).strip()[:32]
+    if not player: raise HTTPException(422, 'Enter a player name.')
+    with connect() as db:
+        event = db.execute('SELECT slots FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
+        if not event: raise HTTPException(404, 'Tournament not found.')
+        existing = db.execute('SELECT 1 FROM tournament_players WHERE tournament_id=? AND player_name=? COLLATE NOCASE',(tournament_id,player)).fetchone()
+        if existing: return {'joined':True,'message':'You are already registered.'}
+        count = db.execute('SELECT COUNT(*) FROM tournament_players WHERE tournament_id=?',(tournament_id,)).fetchone()[0]
+        if count >= event[0]: raise HTTPException(409, 'This tournament is full.')
+        db.execute('INSERT INTO tournament_players(tournament_id,player_name,joined_at) VALUES(?,?,datetime("now"))',(tournament_id,player))
+    return {'joined':True,'player_name':player}
+
+@app.post('/api/tournaments/{tournament_id}/matches/{match_index}')
+async def report_tournament_match(tournament_id: str, match_index: int, request: Request):
+    try: data = await request.json()
+    except Exception: raise HTTPException(400, 'Select a match winner.')
+    winner = str(data.get('winner','')).strip()[:32]
+    if match_index < 0 or match_index > 15 or not winner: raise HTTPException(422, 'Invalid match result.')
+    with connect() as db:
+        event = db.execute('SELECT slots FROM tournaments WHERE id=?',(tournament_id,)).fetchone()
+        if not event: raise HTTPException(404, 'Tournament not found.')
+        players = [x[0] for x in db.execute('SELECT player_name FROM tournament_players WHERE tournament_id=? ORDER BY joined_at',(tournament_id,)).fetchall()]
+        while len(players) < event[0]: players.append('Open slot')
+        pair = players[match_index*2:match_index*2+2]
+        if winner not in pair or winner == 'Open slot': raise HTTPException(422, 'Winner must be one of the registered players in this match.')
+        db.execute('INSERT INTO tournament_results(tournament_id,match_index,winner,updated_at) VALUES(?,?,?,datetime("now")) ON CONFLICT(tournament_id,match_index) DO UPDATE SET winner=excluded.winner,updated_at=excluded.updated_at',(tournament_id,match_index,winner))
+    return {'saved':True,'winner':winner}
 
 @app.get('/')
 def home(): return FileResponse(BASE/'index.html', media_type='text/html')
