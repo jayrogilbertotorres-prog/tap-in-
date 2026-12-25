@@ -139,7 +139,7 @@ def frames_from_video(filename):
     return frames
 
 @app.post('/api/analyze')
-async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), x_tapin_visitor: str=Header(...)):
+async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), coach_mode: str=Form('fundamentals'), focus_areas: str=Form(''), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
     if used(v)>=LIMIT: raise HTTPException(403,'All five free reviews have been used in this browser.')
@@ -165,9 +165,25 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             raise HTTPException(422, 'Please select a game from the TapIn game library.')
         game_name = str(game.get('name', 'Selected game'))[:80]
         genre = str(game.get('genre', 'video game'))[:50]
+        allowed_modes = {'fundamentals','beginner','competitive','advanced','teamplay','strategy','mechanics','replay','training'}
+        mode = coach_mode if coach_mode in allowed_modes else 'fundamentals'
+        selected_areas = [x.strip()[:80] for x in focus_areas.split(',') if x.strip()][:10]
+        area_text = ', '.join(selected_areas) if selected_areas else 'balanced review across the most relevant game fundamentals'
+        mode_guidance = {
+            'fundamentals': 'Teach core rules, controls, essential mechanics, and sound habits in a clear order.',
+            'beginner': 'Explain concepts simply, avoid jargon, and give one manageable next step at a time.',
+            'competitive': 'Prioritize match impact, consistency, risk/reward, and decisions that improve winning chances.',
+            'advanced': 'Focus on nuanced execution, opponent adaptation, efficient decisions, and high-level trade-offs.',
+            'teamplay': 'Focus on roles, coordination, spacing, support, communication opportunities, and shared objectives.',
+            'strategy': 'Focus on plans, rotations, tempo, positioning, resource use, and objective priorities.',
+            'mechanics': 'Focus on repeatable execution, controls, timing, precision, and practical drills.',
+            'replay': 'Review visible mistakes, missed opportunities, turning points, and better alternatives.',
+            'training': 'Create a short practice plan with measurable drills based only on visible evidence.'
+        }
         content=[{'type':'input_text','text':(
           'You are TapIn, a careful multi-game gameplay coach. The selected game is '
-          +game_name+' (genre: '+genre+'). Analyze ONLY the visible sampled frames. '
+          +game_name+' (genre: '+genre+'). Coach style: '+mode+'. '+mode_guidance[mode]+' '
+          'Selected fundamentals: '+area_text+'. Analyze ONLY the visible sampled frames. '
           'Adapt advice to this game and genre: discuss only mechanics that are visibly '
           'supported by the footage and common to this game type. Do not assume a map, '
           'mode, character, weapon, objective, patch, score, kill, audio cue, or unseen '
