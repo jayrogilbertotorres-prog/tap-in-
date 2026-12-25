@@ -67,7 +67,7 @@ async def create_tournament(request: Request):
     fmt = str(data.get('format',''))
     event_date = str(data.get('date',''))
     slots = data.get('slots')
-    if not name or not game or fmt not in ('1v1','2v2','4v4') or not re.fullmatch(r'\\d{4}-\\d{2}-\\d{2}',event_date) or slots not in (4,8,16,32):
+    if not name or not game or fmt not in ('1v1','2v2','4v4') or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',event_date) or slots not in (4,8,16,32):
         raise HTTPException(422, 'Enter a name, game, valid date, supported format, and 4–32 player slots.')
     tournament_id = str(uuid4())
     with connect() as db:
