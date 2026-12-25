@@ -128,3 +128,16 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
+
+# Serve the public HTML section pages (Explore, Games, Tournaments) without
+# exposing Python source, environment files, SQLite databases, or dotfiles.
+@app.get('/{file_path:path}')
+def public_page(file_path: str):
+    relative = Path(file_path)
+    allowed = {'.html', '.css', '.js', '.json', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.ico'}
+    if not file_path or any(part.startswith('.') for part in relative.parts):
+        raise HTTPException(404, 'Not found')
+    target = (BASE / relative).resolve()
+    if not target.is_relative_to(BASE.resolve()) or not target.is_file() or target.suffix.lower() not in allowed:
+        raise HTTPException(404, 'Not found')
+    return FileResponse(target)
