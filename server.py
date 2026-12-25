@@ -118,6 +118,7 @@ def status(x_tapin_visitor: str = Header(...)):
 def frames_from_video(filename):
     capture=cv2.VideoCapture(filename)
     if not capture.isOpened():
+        capture.release()
         raise HTTPException(422, 'Video cannot be decoded. Please upload a supported MP4 or WebM clip.')
     fps=capture.get(cv2.CAP_PROP_FPS) or 30
     count=capture.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -143,6 +144,31 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
     if used(v)>=LIMIT: raise HTTPException(403,'Both free AI coaching clips have been used in this browser.')
+    # Validate the selected game before accepting a potentially large upload.
+    try:
+        catalog = json.loads((BASE / 'games' / 'catalog.json').read_text(encoding='utf-8'))
+        game = next((g for g in catalog.get('games', []) if g.get('id') == game_id), None)
+    except (OSError, json.JSONDecodeError):
+        game = None
+    if not game or not game.get('enabled', False):
+        raise HTTPException(422, 'This game is listed in the TapIn library but AI coaching is not enabled yet. Please choose an available game.')
+    game_name = str(game.get('name', 'Selected game'))[:80]
+    genre = str(game.get('genre', 'video game'))[:50]
+    allowed_modes = {'fundamentals','beginner','competitive','advanced','teamplay','strategy','mechanics','replay','training'}
+    mode = coach_mode if coach_mode in allowed_modes else 'fundamentals'
+    selected_areas = [x.strip()[:80] for x in focus_areas.split(',') if x.strip()][:10]
+    area_text = ', '.join(selected_areas) if selected_areas else 'balanced review across the most relevant game fundamentals'
+    mode_guidance = {
+        'fundamentals': 'Teach core rules, controls, essential mechanics, and sound habits in a clear order.',
+        'beginner': 'Explain concepts simply, avoid jargon, and give one manageable next step at a time.',
+        'competitive': 'Prioritize match impact, consistency, risk/reward, and decisions that improve winning chances.',
+        'advanced': 'Focus on nuanced execution, opponent adaptation, efficient decisions, and high-level trade-offs.',
+        'teamplay': 'Focus on roles, coordination, spacing, support, communication opportunities, and shared objectives.',
+        'strategy': 'Focus on plans, rotations, tempo, positioning, resource use, and objective priorities.',
+        'mechanics': 'Focus on repeatable execution, controls, timing, precision, and practical drills.',
+        'replay': 'Review visible mistakes, missed opportunities, turning points, and better alternatives.',
+        'training': 'Create a short practice plan with measurable drills based only on visible evidence.'
+    }
     # Limit file size while streaming; no raw video persisted after analysis.
     suffix=Path(video.filename or '').suffix.lower()
     if suffix not in ('.mp4','.webm','.mov','.m4v'):
@@ -156,30 +182,6 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             tmp.write(chunk)
         tmp.close()
         frames=frames_from_video(tmp.name)
-        try:
-            catalog = json.loads((BASE / 'games' / 'catalog.json').read_text(encoding='utf-8'))
-            game = next((g for g in catalog.get('games', []) if g.get('id') == game_id), None)
-        except (OSError, json.JSONDecodeError):
-            game = None
-        if not game or not game.get('enabled', False):
-            raise HTTPException(422, 'This game is listed in the TapIn library but AI coaching is not enabled yet. Please choose an available game.')
-        game_name = str(game.get('name', 'Selected game'))[:80]
-        genre = str(game.get('genre', 'video game'))[:50]
-        allowed_modes = {'fundamentals','beginner','competitive','advanced','teamplay','strategy','mechanics','replay','training'}
-        mode = coach_mode if coach_mode in allowed_modes else 'fundamentals'
-        selected_areas = [x.strip()[:80] for x in focus_areas.split(',') if x.strip()][:10]
-        area_text = ', '.join(selected_areas) if selected_areas else 'balanced review across the most relevant game fundamentals'
-        mode_guidance = {
-            'fundamentals': 'Teach core rules, controls, essential mechanics, and sound habits in a clear order.',
-            'beginner': 'Explain concepts simply, avoid jargon, and give one manageable next step at a time.',
-            'competitive': 'Prioritize match impact, consistency, risk/reward, and decisions that improve winning chances.',
-            'advanced': 'Focus on nuanced execution, opponent adaptation, efficient decisions, and high-level trade-offs.',
-            'teamplay': 'Focus on roles, coordination, spacing, support, communication opportunities, and shared objectives.',
-            'strategy': 'Focus on plans, rotations, tempo, positioning, resource use, and objective priorities.',
-            'mechanics': 'Focus on repeatable execution, controls, timing, precision, and practical drills.',
-            'replay': 'Review visible mistakes, missed opportunities, turning points, and better alternatives.',
-            'training': 'Create a short practice plan with measurable drills based only on visible evidence.'
-        }
         content=[{'type':'input_text','text':(
           'You are TapIn, a careful multi-game gameplay coach. The selected game is '
           +game_name+' (genre: '+genre+'). Coach style: '+mode+'. '+mode_guidance[mode]+' '
