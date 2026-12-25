@@ -64,6 +64,35 @@
   .hero{height:350px}
   .card{padding:24px}
 }
+/* Screenshot-aligned TapIn desktop AI Coach */
+:root{--bg:#080713;--panel:#151128;--muted:#aaa4c9;--purple:#9b5cff;--border:#34245a}
+body{background:radial-gradient(ellipse at 70% 0%,#211044 0,#090714 48%,#070711 100%);color:#f8f5ff}
+.app{background:transparent}nav{background:#100b20;border-color:#38235e}
+nav button.selected{background:linear-gradient(100deg,#6129ad,#35165f);box-shadow:inset 3px 0 #c59aff}
+.logo,.btn{background:linear-gradient(135deg,#a45cff,#6426c1)}
+.card,.tile,.workspace-link{background:linear-gradient(145deg,#1b1531,#110e20);border:1px solid #38275c;box-shadow:0 12px 32px #0004}
+.pill{background:#2b1d49;color:#e4d5ff;border:1px solid #52347c}
+.player-banner{background:radial-gradient(circle at 78% 20%,#7136bd 0,#32175c 43%,#100c20 82%);border-color:#7441aa}
+.player-stat{background:#120d22;border-color:#38275c}.workspace-link:hover,.tile:hover{border-color:#a46aff}
+#coach.active{display:block}
+.coach-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:8px 0 18px;padding:24px;border:1px solid #633b91;border-radius:18px;background:linear-gradient(110deg,#32145a,#17102d 70%,#251043)}
+.coach-heading h2{font-size:clamp(26px,3vw,38px);margin:0 0 8px}.coach-heading p{margin:0;max-width:720px}
+.coach-heading .coach-status{white-space:nowrap;border:1px solid #7650a0;background:#24143c;padding:9px 13px;border-radius:24px;color:#d9c4ff;font-size:12px}
+.coach-game-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:9px;margin:14px 0 18px}
+.coach-game{min-width:0;min-height:74px;text-align:left;padding:11px 9px;border-radius:12px;border:1px solid #3c2a61;background:#100c20;color:#e9e1ff;font-size:12px;font-weight:700}
+.coach-game span{display:block;font-size:21px;margin-bottom:7px}
+.coach-game.active{border-color:#bb8aff;background:linear-gradient(145deg,#54258b,#24133f);box-shadow:0 0 0 1px #a66cff55}
+#coachGame{background:#100c20;border-color:#63448b}
+.coach-dashboard{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,.7fr);gap:14px;margin:16px 0}
+.coach-dashboard .card{margin:0;min-width:0}
+.coach-map{height:190px;border-radius:12px;border:1px solid #443061;background:linear-gradient(135deg,#17152b,#25203c);display:grid;place-items:center;text-align:center;padding:18px;position:relative;overflow:hidden}
+.coach-map:before{content:"";position:absolute;inset:18px;border:1px dashed #75549b;border-radius:45% 35% 50% 28%;opacity:.45}
+.coach-map strong,.coach-map small{position:relative;display:block}.coach-map strong{font-size:14px;color:#e6d7ff}.coach-map small{color:#aaa0c2;margin-top:7px}
+.coach-insight-list{display:grid;gap:9px}.coach-insight{padding:12px;border-radius:10px;background:#100c20;border:1px solid #34244f}
+.coach-insight b{display:block;font-size:13px;color:#e9dcff}.coach-insight small{color:#a9a0bd}
+#coach .card h3{color:#f3eaff}
+@media(max-width:1100px){.coach-game-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.coach-dashboard{grid-template-columns:1fr}}
+@media(max-width:899px){.coach-heading{display:block}.coach-heading .coach-status{display:inline-block;margin-top:14px}.coach-game-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><main class="app"><header><div class="brand"><div class="logo">🎮</div><div><div class="name">TAP <span>IN</span></div><div class="tag">PLAY · STREAM · COACH · FREE</div></div></div><div class="row"><span class="pill live">✓ Free preview</span><span>🔔</span></div></header><div class="card points between"><div><strong>🎮 Free access for everyone</strong><p class="note">No sign-in · No subscription · AI analysis needs server connection</p></div><span class="pill live">FREE</span></div>
 <section id="home" class="active">
 <div class="player-home">
@@ -99,13 +128,21 @@
 <section id="quests"><h2>🎯 Bounty Board</h2><div class="card"><div class="between"><h3>Triple Kill Challenge</h3><span class="pill live">+500 XP</span></div><p>Get three consecutive kills in an arena match.</p><button class="btn" id="join">Accept Quest</button></div><div class="card"><h3>🏆 Stream Watcher</h3><p>Watch participating streams and collect loyalty points when real tracking is enabled.</p><button class="btn secondary" data-go="stream">Find Stream</button></div><p class="note">Demo quests and XP are examples only. No gameplay verification or real rewards are connected.</p></section>
 <section id="emoji"><h2>🎨 Emoji Creator Studio</h2><div class="card"><p style="text-align:center">YOUR CUSTOM EMOJI</p><div class="emojiBig" id="emojiBig">⚡</div><div class="emojirow" id="emojis"><button class="selected">⚡</button><button>🥷</button><button>💀</button><button>😎</button><button>🔥</button><button>👾</button></div></div><label for="emojiName">Emoji name</label><input id="emojiName" placeholder="My epic emoji" maxlength="30"><p>All emojis and customization are intended to be free for everyone. This preview saves selections only in your browser; publishing and sharing are not connected yet.</p><button class="btn" id="saveEmoji">Save emoji locally</button><div id="savedEmojis" class="feed"></div></section>
 <section id="coach">
-<h2>🧠 TapIn AI Coach</h2>
-<p>Choose a game and coaching focus, upload gameplay, and request feedback from the connected analysis service.</p>
+<div class="coach-heading"><div><div class="tag">TAPIN PERFORMANCE LAB</div><h2>AI GAME COACH</h2><p>Review your gameplay, uncover missed opportunities, and build your next improvement plan.</p></div><span class="coach-status">● COACHING WORKSPACE</span></div>
 <div class="card">
  <div class="between"><h3>🎮 1. Select a Game</h3><span class="pill">Game selector</span></div>
- <label for="coachGame">Game</label>
+ <div class="coach-game-grid" id="coachGameTiles">
+  <button class="coach-game active" type="button" data-game="Halo Infinite"><span>🛡️</span>Halo Infinite</button>
+  <button class="coach-game" type="button" data-game="Call of Duty"><span>🎯</span>Call of Duty</button>
+  <button class="coach-game" type="button" data-game="Fortnite"><span>🪂</span>Fortnite</button>
+  <button class="coach-game" type="button" data-game="Apex Legends"><span>⚡</span>Apex Legends</button>
+  <button class="coach-game" type="button" data-game="VALORANT"><span>💥</span>VALORANT</button>
+  <button class="coach-game" type="button" data-game="Counter-Strike 2"><span>🎖️</span>Counter-Strike 2</button>
+  <button class="coach-game" type="button" data-game="Rainbow Six Siege"><span>🔰</span>Rainbow Six Siege</button>
+ </div>
+ <label for="coachGame">Selected game</label>
  <select id="coachGame" class="input">
-  <option>Halo Infinite</option><option>Call of Duty</option><option>Fortnite</option><option>Apex Legends</option><option>VALORANT</option><option>Counter-Strike 2</option><option>Rainbow Six Siege</option><option>Rocket League</option><option>More games</option>
+  <option>Halo Infinite</option><option>Call of Duty</option><option>Fortnite</option><option>Apex Legends</option><option>VALORANT</option><option>Counter-Strike 2</option><option>Rainbow Six Siege</option>
  </select>
  <div class="between" style="margin-top:14px"><h3>🎯 2. Coaching Style</h3></div>
  <div class="workspace-links" style="grid-template-columns:repeat(auto-fit,minmax(115px,1fr))">
@@ -134,6 +171,10 @@
  <p id="starterProgress" class="note" aria-live="polite">Checking remaining reviews…</p>
  <button class="btn" id="analyzeBtn" type="button">🧠 Get AI Coaching</button>
  <div class="feed" id="coachAnswer" role="status" aria-live="polite">Choose your game and clip, then request an analysis. Server connection required.</div>
+</div>
+<div class="coach-dashboard">
+ <div class="card"><div class="between"><h3>🗺️ Gameplay Heat Map</h3><span class="pill">MATCH DATA</span></div><div class="coach-map"><div><strong>Heat map appears after supported match analysis</strong><small>No location data has been generated yet.</small></div></div></div>
+ <div class="card"><h3>📈 Performance Breakdown</h3><div class="coach-insight-list"><div class="coach-insight"><b>Gameplay strengths</b><small>Highlights will be drawn from your saved review.</small></div><div class="coach-insight"><b>Areas to improve</b><small>Evidence-based coaching notes appear after analysis.</small></div><div class="coach-insight"><b>Next practice steps</b><small>Your coach will build these from the reviewed footage.</small></div></div></div>
 </div>
 <div class="card"><h3>📍 Key Moments & Review Markers</h3><div id="dynamicMarkers"><p class="note">Timestamped observations will appear here when returned by the analysis service.</p></div></div>
 <div class="card"><div class="between"><h3>🗂️ Saved Coaching Reviews</h3><button class="btn secondary" id="refreshReviews" type="button">Refresh</button></div><p class="note">Completed AI reports appear here. You can delete a saved report at any time.</p><div id="savedReviews"><p class="note">Loading saved reviews…</p></div></div>
@@ -169,5 +210,7 @@ async function loadSavedReviews(){
 }
 $('refreshReviews')?.addEventListener('click',loadSavedReviews);
 
+document.querySelectorAll('#coachGameTiles [data-game]').forEach(tile=>tile.addEventListener('click',()=>{const game=tile.dataset.game;$('coachGame').value=game;document.querySelectorAll('#coachGameTiles .coach-game').forEach(x=>x.classList.toggle('active',x===tile))}));
+$('coachGame').addEventListener('change',()=>document.querySelectorAll('#coachGameTiles .coach-game').forEach(x=>x.classList.toggle('active',x.dataset.game===$('coachGame').value)));
 checkServer();
 </script></body></html>
