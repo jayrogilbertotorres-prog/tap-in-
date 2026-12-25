@@ -10,7 +10,7 @@ from openai import OpenAI
 BASE = Path(__file__).resolve().parent
 DB = Path(os.getenv('TAPIN_DB', str(BASE / 'reviews.sqlite3')))
 MAX_BYTES = 250 * 1024 * 1024
-LIMIT = 5
+LIMIT = 2
 lock = threading.Lock()
 app = FastAPI(title='TapIn AI Coaching')
 
@@ -142,7 +142,7 @@ def frames_from_video(filename):
 async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), coach_mode: str=Form('fundamentals'), focus_areas: str=Form(''), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
-    if used(v)>=LIMIT: raise HTTPException(403,'All five free reviews have been used in this browser.')
+    if used(v)>=LIMIT: raise HTTPException(403,'Both free AI coaching clips have been used in this browser.')
     # Limit file size while streaming; no raw video persisted after analysis.
     suffix=Path(video.filename or '').suffix.lower()
     if suffix not in ('.mp4','.webm','.mov','.m4v'):
@@ -161,8 +161,8 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             game = next((g for g in catalog.get('games', []) if g.get('id') == game_id), None)
         except (OSError, json.JSONDecodeError):
             game = None
-        if not game:
-            raise HTTPException(422, 'Please select a game from the TapIn game library.')
+        if not game or not game.get('enabled', False):
+            raise HTTPException(422, 'This game is listed in the TapIn library but AI coaching is not enabled yet. Please choose an available game.')
         game_name = str(game.get('name', 'Selected game'))[:80]
         genre = str(game.get('genre', 'video game'))[:50]
         allowed_modes = {'fundamentals','beginner','competitive','advanced','teamplay','strategy','mechanics','replay','training'}
@@ -217,7 +217,7 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             with connect() as db:
                 current=db.execute('SELECT count FROM reviews WHERE visitor=?',(v,)).fetchone()
                 n=current[0] if current else 0
-                if n>=LIMIT: raise HTTPException(403,'Five-review limit reached.')
+                if n>=LIMIT: raise HTTPException(403,'Two-clip starter limit reached.')
                 db.execute('INSERT INTO reviews (visitor,count) VALUES (?,?) ON CONFLICT(visitor) DO UPDATE SET count=excluded.count',(v,n+1))
         return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1),'game':game_name}
     finally:
