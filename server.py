@@ -139,7 +139,7 @@ def frames_from_video(filename):
     return frames
 
 @app.post('/api/analyze')
-async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), x_tapin_visitor: str=Header(...)):
+async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
     if used(v)>=LIMIT: raise HTTPException(403,'All five free reviews have been used in this browser.')
@@ -156,14 +156,29 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             tmp.write(chunk)
         tmp.close()
         frames=frames_from_video(tmp.name)
+        try:
+            catalog = json.loads((BASE / 'games' / 'catalog.json').read_text(encoding='utf-8'))
+            game = next((g for g in catalog.get('games', []) if g.get('id') == game_id), None)
+        except (OSError, json.JSONDecodeError):
+            game = None
+        if not game:
+            raise HTTPException(422, 'Please select a game from the TapIn game library.')
+        game_name = str(game.get('name', 'Selected game'))[:80]
+        genre = str(game.get('genre', 'video game'))[:50]
         content=[{'type':'input_text','text':(
-          'You are TapIn, an FPS video-game coach. Analyze ONLY the visible frames. '
-          'These are sparse screenshots, so do not invent unseen kills, audio, movements, or events. '
-          'Give 3 to 5 concrete coaching observations and improvement drills. '
-          'Include the sampled timestamps for claims and confidence/limitations. '
+          'You are TapIn, a careful multi-game gameplay coach. The selected game is '
+          +game_name+' (genre: '+genre+'). Analyze ONLY the visible sampled frames. '
+          'Adapt advice to this game and genre: discuss only mechanics that are visibly '
+          'supported by the footage and common to this game type. Do not assume a map, '
+          'mode, character, weapon, objective, patch, score, kill, audio cue, or unseen '
+          'movement unless it is clearly visible. For sports, strategy, sandbox, and '
+          'MOBA games, do not force FPS advice. If the footage does not reveal enough '
+          'to identify a mechanic, say so and give a cautious general observation. '
+          'Give 3 to 5 concrete coaching observations and practical drills. '
+          'Include sampled timestamps for claims and state confidence/limitations. '
           'Provide a JSON object ONLY, with keys analysis (plain text) and markers '
           '(array of {seconds: number, note: string}). Each marker must refer to a '
-          'visible frame. Do not claim exact game outcomes based on sparse frames. '
+          'visible frame. Do not claim exact outcomes based on sparse frames. '
           'Player focus: '+focus[:400]+'; sampled frame times are listed next.'
         )}]
         for t,b64 in frames:
@@ -188,7 +203,7 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
                 n=current[0] if current else 0
                 if n>=LIMIT: raise HTTPException(403,'Five-review limit reached.')
                 db.execute('INSERT INTO reviews (visitor,count) VALUES (?,?) ON CONFLICT(visitor) DO UPDATE SET count=excluded.count',(v,n+1))
-        return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1)}
+        return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1),'game':game_name}
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
