@@ -10,7 +10,7 @@ from openai import OpenAI
 BASE = Path(__file__).resolve().parent
 DB = Path(os.getenv('TAPIN_DB', str(BASE / 'reviews.sqlite3')))
 MAX_BYTES = 250 * 1024 * 1024
-LIMIT = 5
+LIMIT = 2
 lock = threading.Lock()
 app = FastAPI(title='TapIn AI Coaching')
 
@@ -46,6 +46,33 @@ def used(visitor):
         row=db.execute('SELECT count FROM reviews WHERE visitor=?',(visitor,)).fetchone()
     return row[0] if row else 0
 
+
+@app.get('/api/reviews')
+def list_saved_reviews(x_tapin_visitor: str = Header(...)):
+    v = visitor_id(x_tapin_visitor)
+    with connect() as db:
+        rows = db.execute(
+            'SELECT review_id,created_at,clip_name,focus,analysis,markers_json FROM coaching_reviews WHERE visitor=? ORDER BY created_at DESC LIMIT 100',
+            (v,)
+        ).fetchall()
+    return {'reviews': [
+        {'id':r[0], 'created_at':r[1], 'clip_name':r[2], 'focus':r[3],
+         'analysis':r[4], 'markers':json.loads(r[5])}
+        for r in rows
+    ]}
+
+@app.delete('/api/reviews/{review_id}')
+def delete_saved_review(review_id: str, x_tapin_visitor: str = Header(...)):
+    v = visitor_id(x_tapin_visitor)
+    try:
+        rid = str(UUID(review_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(400, 'Invalid review ID.')
+    with connect() as db:
+        result = db.execute('DELETE FROM coaching_reviews WHERE review_id=? AND visitor=?', (rid, v))
+        if result.rowcount == 0:
+            raise HTTPException(404, 'Saved review not found.')
+    return {'deleted': True, 'id': rid}
 
 @app.get('/api/tournaments')
 def list_tournaments():
@@ -142,7 +169,7 @@ def frames_from_video(filename):
 async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
     if not os.getenv('OPENAI_API_KEY'): raise HTTPException(503,'AI service not connected. Set OPENAI_API_KEY on the server.')
-    if used(v)>=LIMIT: raise HTTPException(403,'All five free reviews have been used in this browser.')
+    if used(v)>=LIMIT: raise HTTPException(403,'Both free reviews have been used in this browser.')
     # Limit file size while streaming; no raw video persisted after analysis.
     suffix=Path(video.filename or '').suffix.lower()
     if suffix not in ('.mp4','.webm','.mov','.m4v'):
@@ -186,9 +213,18 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             with connect() as db:
                 current=db.execute('SELECT count FROM reviews WHERE visitor=?',(v,)).fetchone()
                 n=current[0] if current else 0
-                if n>=LIMIT: raise HTTPException(403,'Five-review limit reached.')
+                if n>=LIMIT: raise HTTPException(403,'Two-review limit reached.')
+                review_id = str(uuid4())
+                from datetime import datetime, timezone
+                created_at = datetime.now(timezone.utc).isoformat()
+                analysis_text = str(result['analysis'])[:5500]
+                markers_json = json.dumps(markers)
                 db.execute('INSERT INTO reviews (visitor,count) VALUES (?,?) ON CONFLICT(visitor) DO UPDATE SET count=excluded.count',(v,n+1))
-        return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1)}
+                db.execute(
+                    'INSERT INTO coaching_reviews (review_id,visitor,created_at,clip_name,focus,analysis,markers_json) VALUES (?,?,?,?,?,?,?)',
+                    (review_id,v,created_at,Path(video.filename or 'gameplay clip').name[:180],focus[:400],analysis_text,markers_json)
+                )
+        return {'review_id':review_id,'saved':True,'created_at':created_at,'analysis':analysis_text,'markers':markers,'remaining':LIMIT-(n+1)}
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
