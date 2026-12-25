@@ -139,6 +139,27 @@ def frames_from_video(filename):
     if not frames: raise HTTPException(422, 'Could not extract frames from this video.')
     return frames
 
+@app.get('/api/reviews')
+def list_coaching_reviews(x_tapin_visitor: str = Header(...)):
+    v = visitor_id(x_tapin_visitor)
+    with connect() as db:
+        rows = db.execute(
+            'SELECT review_id,created_at,clip_name,focus,analysis,markers_json FROM coaching_reviews WHERE visitor=? ORDER BY created_at DESC',
+            (v,)
+        ).fetchall()
+    reviews = []
+    for row in rows:
+        try:
+            markers = json.loads(row[5])
+            if not isinstance(markers, list): markers = []
+        except (TypeError, json.JSONDecodeError):
+            markers = []
+        reviews.append({
+            'review_id': row[0], 'created_at': row[1], 'clip_name': row[2],
+            'focus': row[3], 'analysis': row[4], 'markers': markers
+        })
+    return {'reviews': reviews}
+
 @app.post('/api/analyze')
 async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisions'), game_id: str=Form('halo-infinite'), coach_mode: str=Form('fundamentals'), focus_areas: str=Form(''), x_tapin_visitor: str=Header(...)):
     v=visitor_id(x_tapin_visitor)
@@ -215,13 +236,20 @@ async def analyze(video: UploadFile=File(...), focus: str=Form('Gameplay decisio
             except (TypeError,ValueError): continue
             if sec<0 or sec>120: continue
             markers.append({'seconds':sec,'time':f'{int(sec//60)}:{int(sec%60):02d}','note':str(m.get('note',''))[:220]})
+        review_id = str(uuid4())
+        created_at = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+        analysis_text = str(result['analysis'])[:5500]
         with lock:
             with connect() as db:
                 current=db.execute('SELECT count FROM reviews WHERE visitor=?',(v,)).fetchone()
                 n=current[0] if current else 0
                 if n>=LIMIT: raise HTTPException(403,'Two-clip starter limit reached.')
+                db.execute(
+                    'INSERT INTO coaching_reviews (review_id,visitor,created_at,clip_name,focus,analysis,markers_json) VALUES (?,?,?,?,?,?,?)',
+                    (review_id,v,created_at,(video.filename or 'gameplay clip')[:255],focus[:400],analysis_text,json.dumps(markers))
+                )
                 db.execute('INSERT INTO reviews (visitor,count) VALUES (?,?) ON CONFLICT(visitor) DO UPDATE SET count=excluded.count',(v,n+1))
-        return {'analysis':str(result['analysis'])[:5500],'markers':markers,'remaining':LIMIT-(n+1),'game':game_name}
+        return {'review_id':review_id,'created_at':created_at,'analysis':analysis_text,'markers':markers,'remaining':LIMIT-(n+1),'game':game_name}
     finally:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
