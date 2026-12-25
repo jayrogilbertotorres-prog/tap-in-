@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1020"><title>TapIn | Free Tournaments</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#1c2440;--muted:#a4b0ce;--accent:#a98bff;--line:#303b59;--green:#8ee5ad}
+*{box-sizing:border-box}body{margin:0;background:#070b16;color:#f5f7ff;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:760px;min-height:100dvh;margin:auto;padding:18px 16px 100px;background:var(--bg)}
+header,.row,.between{display:flex;align-items:center;gap:10px}.between{justify-content:space-between}
+.brand{font-size:21px;font-weight:900}.brand span{color:var(--accent)}a{color:#c4adff}
+.back,.pill{border-radius:20px;background:#263451;padding:8px 11px;font-size:12px;color:#dbe2f5;text-decoration:none}
+.hero{margin:18px 0;padding:22px 18px;border-radius:17px;background:radial-gradient(circle at 80% 10%,#51417f,#182a4d 55%,#121a30)}
+h1{font-size:27px;margin:0 0 7px}h2{font-size:19px;margin:22px 0 12px}h3{font-size:16px;margin:0 0 7px}
+.muted{color:var(--muted);line-height:1.5}.free{color:var(--green);font-weight:800}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px;margin:11px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{background:#121b31;border-radius:12px;padding:12px}.stat b{display:block;font-size:20px}
+button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:10px;padding:11px 14px;background:#7645e6;color:white;font-weight:700}
+button.secondary{background:#303b59}button:disabled{opacity:.5;cursor:not-allowed}
+input,select{width:100%;padding:11px;background:#11192e;border:1px solid #425171;color:white;border-radius:9px;margin:5px 0 12px}
+label{display:block;font-size:12px;color:#c8d2ea;margin-top:7px}
+form .row>*{flex:1}.event{border:1px solid #394766;border-radius:12px;padding:13px;margin:10px 0;background:#151f38}
+.event p{color:var(--muted);font-size:13px;line-height:1.45;margin:6px 0 10px}.event-actions{display:flex;gap:8px;flex-wrap:wrap}.event-actions button{flex:1}
+.notice{font-size:12px;color:#c6d0e8;background:#141e35;padding:11px;border-radius:10px;line-height:1.5}
+.bracket{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.match{background:#111a30;padding:11px;border-radius:10px;font-size:13px}.match b{display:block;margin-bottom:7px}.match select{margin-bottom:0}
+#feedback{min-height:20px;color:var(--green);font-size:13px}
+nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);max-width:760px;width:100%;display:flex;justify-content:space-around;background:#10182e;border-top:1px solid var(--line);padding:11px 5px max(10px,env(safe-area-inset-bottom))}
+nav a{font-size:11px;color:#aebbd5;text-align:center;text-decoration:none;min-width:60px}nav span{display:block;font-size:20px;margin-bottom:3px}
+@media(max-width:460px){.grid,.bracket{grid-template-columns:1fr}.hero{padding:18px}}
+</style></head>
+<body><main>
+<header><div class="brand">TAP <span>IN</span></div><a class="back" href="../hub/index.html">← Explore</a></header>
+<section class="hero"><div class="between"><span class="pill free">100% FREE TO ENTER</span><span>🏆</span></div><h1>Free Tournaments</h1><p class="muted">Compete, build a team, and test your skills. No entry fees, no paid membership, and no betting.</p></section>
+<div class="grid">
+ <div class="stat"><b class="free">$0</b><span class="muted">Entry fee</span></div>
+ <div class="stat"><b>1v1 · 2v2 · 4v4</b><span class="muted">Supported formats</span></div>
+</div>
+<div class="notice"><strong>TapIn free-play rule:</strong> Tournament creation, player registration, team sign-ups, brackets, and match reporting are free. AI coaching plans and other TapIn services keep their separate pricing. No wagers or buy-ins are part of tournaments.</div>
+<h2>Open tournaments</h2><div id="events"></div>
+<h2>Create a tournament</h2>
+<div class="card"><form id="createForm">
+<label for="eventName">Tournament name</label><input id="eventName" maxlength="60" placeholder="Friday Night Arena" required>
+<div class="row"><div><label for="game">Game</label><input id="game" maxlength="40" value="Halo Infinite" required></div><div><label for="format">Format</label><select id="format"><option>1v1</option><option>2v2</option><option>4v4</option></select></div></div>
+<div class="row"><div><label for="date">Date</label><input id="date" type="date" required></div><div><label for="slots">Player slots</label><select id="slots"><option value="4">4</option><option value="8" selected>8</option><option value="16">16</option><option value="32">32</option></select></div></div>
+<button type="submit">Create free tournament</button>
+</form></div>
+<h2>Bracket & match reporting</h2>
+<div class="card"><p class="muted">Choose one of your tournaments to view its sample bracket and record match winners.</p><label for="bracketEvent">Tournament</label><select id="bracketEvent"><option value="">Select a tournament</option></select><div id="bracket" class="bracket"></div></div>
+<p id="feedback" aria-live="polite"></p>
+<p class="notice">This is the first front-end tournament workspace. Tournament records and registrations currently save only in this browser on this device; they are not yet shared between players or backed by a live competition server. Do not treat local results as official match outcomes.</p>
+</main>
+<nav><a href="../index.html"><span>⌂</span>Home</a><a href="../games/index.html"><span>🎮</span>Games</a><a href="../hub/index.html"><span>☷</span>Explore</a><a href="./index.html"><span>🏆</span>Tournaments</a></nav>
+<script>
+const KEY='tapinFreeTournamentsV1',$=id=>document.getElementById(id);
+let events=[];try{events=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(events))events=[]}catch{events=[]}
+const save=()=>localStorage.setItem(KEY,JSON.stringify(events));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function render(){
+ $('events').replaceChildren();
+ if(!events.length){const p=document.createElement('p');p.className='muted';p.textContent='No tournaments yet. Create the first free event below.';$('events').append(p)}
+ events.forEach(e=>{
+  const card=document.createElement('article');card.className='event';
+  const title=document.createElement('div');title.className='between';
+  const h=document.createElement('h3');h.textContent=e.name;
+  const pill=document.createElement('span');pill.className='pill free';pill.textContent='FREE ENTRY';title.append(h,pill);
+  const p=document.createElement('p');p.textContent=e.game+' · '+e.format+' · '+e.date+' · '+e.players.length+'/'+e.slots+' registered';
+  const actions=document.createElement('div');actions.className='event-actions';
+  const join=document.createElement('button');join.textContent=e.players.includes('You')?'✓ Registered':'Join free';join.disabled=e.players.includes('You')||e.players.length>=e.slots;join.onclick=()=>{e.players.push('You');save();render();$('feedback').textContent='You joined '+e.name+' for free.'};
+  const view=document.createElement('button');view.className='secondary';view.textContent='View bracket';view.onclick=()=>{$('bracketEvent').value=e.id;renderBracket();$('bracket').scrollIntoView({behavior:'smooth',block:'center'})};
+  actions.append(join,view);card.append(title,p,actions);$('events').append(card);
+ });
+ const select=$('bracketEvent'),old=select.value;select.replaceChildren(new Option('Select a tournament',''));
+ events.forEach(e=>select.add(new Option(e.name,e.id)));
+ select.value=events.some(e=>e.id===old)?old:'';
+ renderBracket();
+}
+function renderBracket(){
+ const e=events.find(x=>x.id===$('bracketEvent').value),root=$('bracket');root.replaceChildren();
+ if(!e){const p=document.createElement('p');p.className='muted';p.textContent='Select a tournament to see its bracket.';root.append(p);return}
+ const entrants=e.players.slice();while(entrants.length<Math.min(e.slots,4))entrants.push('Open slot');
+ const pairs=[];for(let i=0;i<entrants.length;i+=2)pairs.push([entrants[i],entrants[i+1]||'Bye']);
+ pairs.forEach((pair,i)=>{
+  const box=document.createElement('div');box.className='match';
+  const b=document.createElement('b');b.textContent='Round 1 · Match '+(i+1);box.append(b);
+  const sel=document.createElement('select');sel.add(new Option('Winner not reported',''));pair.forEach(n=>sel.add(new Option(n,n)));
+  sel.value=e.winners?.[i]||'';sel.disabled=pair.includes('Open slot');sel.onchange=()=>{e.winners=e.winners||{};e.winners[i]=sel.value;save();$('feedback').textContent='Local match result saved.'};box.append(sel);root.append(box);
+ });
+}
+$('createForm').onsubmit=e=>{e.preventDefault();const name=$('eventName').value.trim(),game=$('game').value.trim(),date=$('date').value;if(!name||!game||!date)return;
+ events.unshift({id:crypto.randomUUID(),name,game,format:$('format').value,date,slots:Number($('slots').value),players:[],winners:{}});save();e.target.reset();$('game').value='Halo Infinite';render();$('feedback').textContent='Free tournament created on this device.'};
+$('bracketEvent').onchange=renderBracket;render();
+</script></body></html>
