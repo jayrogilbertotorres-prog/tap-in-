@@ -116,3 +116,9 @@ TapIn must respect player-uploaded clips, profile data, reviews, game publisher 
 ## 10. Accuracy rule
 
 Until the open items are resolved, describe TapIn as **a project controlled through Jayro’s owner-managed repository, with ownership documentation and verification in progress**. Do not state that every idea, line of code, design, brand asset, or contribution is legally owned by Jayro or a TapIn company unless the evidence supports that statement.
+
+## 11. Preliminary brand-search warning (2026-12-24)
+
+A preliminary web-index search surfaced potentially relevant live marks/applications using TAP IN / TAP.IN, including a registered TAP.IN mark in Class 42 described for competition-management/scoring/voting SaaS (reported serial 99324507), and a pending TAP IN application in Classes 9 and 41 for Brazilian Jiu-Jitsu training/athlete software (reported serial 50102457). These are not a legal clearance result and may or may not block TapIn depending on exact goods/services, priority, channels, and likelihood of confusion. They are sufficient reason **not to file or spend money on a TapIn trademark application yet**. Verify every potentially relevant record directly in USPTO Trademark Search and TSDR and obtain a qualified clearance opinion before filing or making a large brand investment.
+
+Reference links: USPTO federal search guidance https://www.uspto.gov/trademarks/search/federal-trademark-searching ; USPTO search database https://tmsearch.uspto.gov/ ; third-party indexed records (verify against USPTO): https://www.trademarkelite.com/trademark/trademark-detail/99324507/TAP-IN and https://www.trademarkelite.com/trademark/trademark-detail/50102457/TAP-IN .
